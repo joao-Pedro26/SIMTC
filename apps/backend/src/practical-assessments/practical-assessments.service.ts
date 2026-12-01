@@ -1,7 +1,16 @@
-import { Injectable, BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  ConflictException,
+  HttpStatus,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma, TrainingStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { ASSESSMENT_OBSERVATION_MAX_LENGTH, SyncPracticalAssessmentDto } from '@simtc/shared-types';
+import { ASSESSMENT_OBSERVATION_MAX_LENGTH, SyncPracticalAssessmentDto, UserRole } from '@simtc/shared-types';
+import { StorageService } from '../storage/storage.service';
+import { EditAssessmentDto } from './dto/edit-assessment.dto';
 import { AssignOfflineDto, OfflineClaimDto } from './dto/assign-offline.dto';
 import { AssignParticipantsDto } from './dto/assign-participants.dto';
 import { UpdateAssessmentTimesDto } from './dto/update-assessment-times.dto';
@@ -13,6 +22,12 @@ import {
   ASSIGN_REFUSAL_NOT_FOUND,
   ASSIGN_REFUSAL_SESSION_CLOSED,
   ASSIGN_REFUSAL_TAKEN,
+  AssessmentEditRefusedException,
+  EDIT_REFUSAL_IN_REASSESSMENT,
+  EDIT_REFUSAL_NOT_FOUND,
+  EDIT_REFUSAL_NOT_OWNER,
+  EDIT_REFUSAL_REVISION_CONFLICT,
+  EDIT_REFUSAL_SESSION_CLOSED,
   SYNC_REFUSAL_NOT_ASSIGNED,
   SyncRefusedException,
 } from './sync-refused.exception';
@@ -52,6 +67,26 @@ export interface OfflineClaimResult {
   code?: string;
 }
 
+/** O que a edição de uma avaliação concluída devolve ao app. */
+export interface EditAssessmentResult {
+  assessmentId: string;
+  revision: number;
+  score: number;
+  participantStatus: string;
+}
+
+/** As mesmas faltas, na mesma nota e com a mesma observação, em qualquer ordem. */
+function sameFaults(
+  current: Array<{ infractionNoteId: string; observation: string | null }>,
+  wanted: Array<{ infractionNoteId: string; observation: string | null }>,
+): boolean {
+  const key = (f: { infractionNoteId: string; observation: string | null }) =>
+    `${f.infractionNoteId}\u0000${f.observation ?? ''}`;
+  const a = current.map(key).sort();
+  const b = wanted.map(key).sort();
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
 /** O texto de cada recusa de uma reserva offline. */
 const ASSIGN_REFUSAL_MESSAGES = {
   [ASSIGN_REFUSAL_TAKEN]:
@@ -67,7 +102,10 @@ const ASSIGN_REFUSAL_MESSAGES = {
 export class PracticalAssessmentsService {
   private readonly logger = new Logger(PracticalAssessmentsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
 
   /**
    * Resolve o ID do Consultant a partir do consultantId do JWT ou,
@@ -272,6 +310,172 @@ export class PracticalAssessmentsService {
       where: { id: trainingParticipantId },
       data: { status, assignedConsultantId: null },
     });
+  }
+
+  /**
+   * Corrige as faltas de uma avaliação já aceita (edição de avaliação
+   * concluída, 01/12/2026), pelo consultor que avaliou ou pelo ADMIN. As
+   * faltas enviadas substituem as atuais; a nota e o status do participante
+   * são recalculados, e o relatório e o certificado já gerados são apagados —
+   * o admin gera de novo na web.
+   *
+   * `knownRevision` é a versão que o aparelho viu: se a avaliação mudou desde
+   * então (reavaliação), a edição é recusada e nada é sobrescrito. O reenvio de
+   * uma edição já aceita (a resposta se perdeu) responde sucesso sem gravar, e
+   * vale antes de qualquer outra regra: ela já tinha sido aplicada.
+   *
+   * Recusas definitivas levam `code` no corpo (ver `sync-refused.exception.ts`);
+   * erro inesperado propaga, e o app tenta de novo.
+   */
+  async editAssessment(
+    id: string,
+    dto: EditAssessmentDto,
+    consultantIdFromJwt: string | undefined,
+    userId: string,
+    role: string,
+  ): Promise<EditAssessmentResult> {
+    const assessment = await this.prisma.practicalAssessment.findUnique({
+      where: { id },
+      include: {
+        items: { select: { infractionNoteId: true, observation: true } },
+        trainingParticipant: {
+          select: {
+            id: true,
+            status: true,
+            certificate: { select: { pdfUrl: true } },
+            training: { select: { status: true } },
+          },
+        },
+      },
+    });
+    if (!assessment) {
+      throw new AssessmentEditRefusedException(
+        HttpStatus.NOT_FOUND,
+        EDIT_REFUSAL_NOT_FOUND,
+        'Avaliação não encontrada.',
+      );
+    }
+
+    if (role !== UserRole.ADMIN) {
+      const consultantId = await this.resolveConsultantId(consultantIdFromJwt, userId).catch(() => null);
+      if (consultantId == null || assessment.consultantId !== consultantId) {
+        throw new AssessmentEditRefusedException(
+          HttpStatus.CONFLICT,
+          EDIT_REFUSAL_NOT_OWNER,
+          'Só quem avaliou este participante pode corrigir a avaliação.',
+        );
+      }
+    }
+
+    const participant = assessment.trainingParticipant;
+    const wanted = dto.items.map((item) => ({
+      infractionNoteId: item.infractionNoteId,
+      observation: normalizeObservation(item.observation),
+    }));
+
+    // Reenvio de uma edição já aplicada: a resposta do primeiro envio se perdeu.
+    if (assessment.revision === dto.knownRevision + 1 && sameFaults(assessment.items, wanted)) {
+      return {
+        assessmentId: id,
+        revision: assessment.revision,
+        score: assessment.score ?? 0,
+        participantStatus: participant.status,
+      };
+    }
+
+    if (participant.training.status !== 'EM_ANDAMENTO') {
+      throw new AssessmentEditRefusedException(
+        HttpStatus.CONFLICT,
+        EDIT_REFUSAL_SESSION_CLOSED,
+        'Este treinamento não está em andamento: a avaliação não pode mais ser corrigida.',
+      );
+    }
+    if (participant.status === 'EM_AVALIACAO') {
+      throw new AssessmentEditRefusedException(
+        HttpStatus.CONFLICT,
+        EDIT_REFUSAL_IN_REASSESSMENT,
+        'Este participante está em reavaliação.',
+      );
+    }
+    if (assessment.revision !== dto.knownRevision) {
+      throw new AssessmentEditRefusedException(
+        HttpStatus.CONFLICT,
+        EDIT_REFUSAL_REVISION_CONFLICT,
+        'A avaliação mudou no servidor desde que você a abriu.',
+      );
+    }
+
+    const noteIds = [...new Set(wanted.map((item) => item.infractionNoteId))];
+    const found = await this.prisma.infractionNote.findMany({
+      where: { id: { in: noteIds } },
+      select: { id: true },
+    });
+    if (found.length !== noteIds.length) {
+      throw new BadRequestException('Uma ou mais notas da avaliação não existem');
+    }
+
+    // Os arquivos só saem do Storage depois do commit: o banco nunca aponta
+    // para um arquivo que já foi apagado.
+    const certificatePath = participant.certificate?.pdfUrl?.split('/certificates/')[1];
+    const reportPath = assessment.reportPdfUrl?.split('/reports/')[1];
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      // Gravação condicional: se outro envio mudou a revisão entre a leitura e
+      // aqui, não sobrescreve.
+      const claimed = await tx.practicalAssessment.updateMany({
+        where: { id, revision: dto.knownRevision },
+        data: { revision: { increment: 1 } },
+      });
+      if (claimed.count === 0) {
+        throw new AssessmentEditRefusedException(
+          HttpStatus.CONFLICT,
+          EDIT_REFUSAL_REVISION_CONFLICT,
+          'A avaliação mudou no servidor desde que você a abriu.',
+        );
+      }
+
+      await tx.assessmentItem.deleteMany({ where: { assessmentId: id } });
+      await tx.assessmentItem.createMany({
+        data: wanted.map((item) => ({ assessmentId: id, ...item })),
+      });
+      const items = await tx.assessmentItem.findMany({
+        where: { assessmentId: id },
+        include: { infractionNote: { include: { infraction: { include: { category: true } } } } },
+      });
+      await this.applyScore(tx, id, items, participant.id);
+
+      // A nota mudou: o que foi gerado com a anterior não vale mais.
+      await tx.certificate.deleteMany({ where: { trainingParticipantId: participant.id } });
+      await tx.practicalAssessment.update({
+        where: { id },
+        data: { reportPdfUrl: null, reportGeneratedAt: null },
+      });
+
+      const saved = await tx.practicalAssessment.findUniqueOrThrow({
+        where: { id },
+        select: { score: true, revision: true },
+      });
+      const score = saved.score ?? 0;
+      return {
+        assessmentId: id,
+        revision: saved.revision,
+        score,
+        participantStatus: getApprovalStatus(score) as string,
+      };
+    }, SYNC_TRANSACTION_OPTIONS);
+
+    for (const [bucket, path] of [
+      ['certificates', certificatePath],
+      ['reports', reportPath],
+    ] as const) {
+      if (path) {
+        await this.storage.delete(bucket, path).catch((error: unknown) => {
+          this.logger.warn(`Não foi possível apagar ${bucket}/${path}: ${String(error)}`);
+        });
+      }
+    }
+
+    return result;
   }
 
   /** Um id que não existe é 404, e não o 500 do `findUniqueOrThrow` (Fase 8D-1). */

@@ -7,6 +7,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtPayload, SyncPracticalAssessmentDto, UserRole } from '@simtc/shared-types';
 import { PracticalAssessmentsService } from './practical-assessments.service';
 import { AssignOfflineDto } from './dto/assign-offline.dto';
+import { EditAssessmentDto } from './dto/edit-assessment.dto';
 import { AssignParticipantsDto } from './dto/assign-participants.dto';
 import { UpdateAssessmentTimesDto } from './dto/update-assessment-times.dto';
 
@@ -63,6 +64,19 @@ export class PracticalAssessmentsController {
   @Roles(UserRole.ADMIN, UserRole.CONSULTANT)
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);
+  }
+
+  // Endpoint próprio: o `sync` exige a reserva do participante, que a avaliação
+  // concluída já não tem (01/12/2026).
+  @Post(':id/edit')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.CONSULTANT)
+  @ApiOperation({
+    summary:
+      'Corrige as faltas de uma avaliação concluída (quem avaliou ou ADMIN); recalcula a nota e apaga o relatório e o certificado gerados',
+  })
+  edit(@Param('id') id: string, @Body() dto: EditAssessmentDto, @CurrentUser() user: JwtPayload) {
+    return this.service.editAssessment(id, dto, user.consultantId, user.sub, user.role);
   }
 
   @Patch(':id/times')

@@ -1,8 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Logger, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AssignOfflineDto } from 'src/practical-assessments/dto/assign-offline.dto';
+import { EditAssessmentDto } from 'src/practical-assessments/dto/edit-assessment.dto';
 import { UpdateAssessmentTimesDto } from 'src/practical-assessments/dto/update-assessment-times.dto';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
@@ -15,6 +16,7 @@ import {
   normalizeObservation,
 } from 'src/practical-assessments/practical-assessments.service';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { StorageService } from 'src/storage/storage.service';
 import {
   calculateCategoryScore,
   calculateOverallScore,
@@ -46,6 +48,7 @@ describe('PracticalAssessmentsService', () => {
       providers: [
         PracticalAssessmentsService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: StorageService, useValue: { delete: jest.fn() } },
       ],
     }).compile();
 
@@ -506,7 +509,7 @@ describe('PracticalAssessmentsService', () => {
 
     it('usuário sem perfil de consultor: recusa o pedido inteiro', async () => {
       const prisma = { user: { findUnique: jest.fn().mockResolvedValue({ consultantId: null }) } };
-      const semPerfil = new PracticalAssessmentsService(prisma as unknown as PrismaService);
+      const semPerfil = new PracticalAssessmentsService(prisma as unknown as PrismaService, {} as StorageService);
       await expect(
         semPerfil.assignOffline({ claims: [{ participantId: 'tp-1' }] }, undefined, 'user-admin'),
       ).rejects.toThrow(ConflictException);
@@ -1097,7 +1100,7 @@ describe('PracticalAssessmentsService', () => {
 describe('PracticalAssessmentsService.findOne (Fase 8D-1)', () => {
   it('uma avaliação que não existe é 404, e não 500', async () => {
     const prisma = { practicalAssessment: { findUnique: jest.fn().mockResolvedValue(null) } };
-    const service = new PracticalAssessmentsService(prisma as unknown as PrismaService);
+    const service = new PracticalAssessmentsService(prisma as unknown as PrismaService, {} as StorageService);
 
     await expect(service.findOne('nao-existe')).rejects.toThrow(NotFoundException);
   });
@@ -1108,6 +1111,7 @@ describe('PracticalAssessmentsService.findByParticipant', () => {
     const findUnique = jest.fn().mockResolvedValue(null);
     const service = new PracticalAssessmentsService(
       { practicalAssessment: { findUnique } } as unknown as PrismaService,
+      {} as StorageService,
     );
 
     await service.findByParticipant('tp-1');
@@ -1150,7 +1154,7 @@ describe('PracticalAssessmentsService.updateTimes (correção de data e horário
         update: jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: 'pa-1', ...data })),
       },
     };
-    const service = new PracticalAssessmentsService(prisma as unknown as PrismaService);
+    const service = new PracticalAssessmentsService(prisma as unknown as PrismaService, {} as StorageService);
     return { prisma, service };
   }
 
@@ -1313,5 +1317,324 @@ describe('PracticalAssessmentsController.unassign', () => {
 
     expect(controller.unassign(dto, admin)).toBe('ok');
     expect(service.unassignParticipants).toHaveBeenCalledWith(dto, undefined, 'user-admin', 'ADMIN');
+  });
+});
+
+describe('PracticalAssessmentsService.editAssessment (edição de avaliação concluída, 01/12/2026)', () => {
+  const CERT_URL = 'https://x.supabase.co/storage/v1/object/public/certificates/tp-1/c1.pdf';
+  const REPORT_URL = 'https://x.supabase.co/storage/v1/object/public/reports/tp-1/r1.pdf';
+
+  function baseAssessment(over: Record<string, unknown> = {}, participant: Record<string, unknown> = {}) {
+    return {
+      id: 'pa-1',
+      consultantId: 'c-1',
+      revision: 2,
+      score: 80,
+      reportPdfUrl: REPORT_URL,
+      items: [{ infractionNoteId: 'n-old', observation: null }],
+      trainingParticipant: {
+        id: 'tp-1',
+        status: 'APROVADO',
+        certificate: { pdfUrl: CERT_URL },
+        training: { status: 'EM_ANDAMENTO' },
+        ...participant,
+      },
+      ...over,
+    };
+  }
+
+  function build(assessment: unknown = baseAssessment()) {
+    const tx = {
+      practicalAssessment: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update: jest.fn().mockResolvedValue({}),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ score: 0, revision: 3 }),
+      },
+      assessmentItem: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ infractionNote: { deduction: 5, infraction: { category: { id: 'cv' } } } }]),
+      },
+      assessmentCategory: { findMany: jest.fn().mockResolvedValue([{ id: 'cv', _count: { infractions: 2 } }]) },
+      trainingParticipant: {
+        update: jest.fn().mockResolvedValue({}),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ training: { courseId: 'course-1' } }),
+      },
+      certificate: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const prisma = {
+      practicalAssessment: { findUnique: jest.fn().mockResolvedValue(assessment) },
+      infractionNote: {
+        findMany: jest
+          .fn()
+          .mockImplementation(({ where }: { where: { id: { in: string[] } } }) =>
+            Promise.resolve(where.id.in.map((id) => ({ id }))),
+          ),
+      },
+      user: { findUnique: jest.fn().mockResolvedValue({ consultantId: 'c-1' }) },
+      $transaction: jest.fn().mockImplementation((fn: (t: unknown) => unknown) => fn(tx)),
+    };
+    const storage = { delete: jest.fn().mockResolvedValue(undefined) };
+    const service = new PracticalAssessmentsService(
+      prisma as unknown as PrismaService,
+      storage as unknown as StorageService,
+    );
+    return { prisma, tx, storage, service };
+  }
+
+  const dto = { knownRevision: 2, items: [{ infractionNoteId: 'n-m', observation: '  Parou  ' }] };
+  const asOwner = (service: PracticalAssessmentsService, body = dto, id = 'pa-1') =>
+    service.editAssessment(id, body, 'c-1', 'u-1', UserRole.CONSULTANT);
+
+  async function refusal(promise: Promise<unknown>): Promise<HttpException> {
+    try {
+      await promise;
+    } catch (e) {
+      return e as HttpException;
+    }
+    throw new Error('a edição não foi recusada');
+  }
+
+  it('o dono edita: troca as faltas, sobe a revision, recalcula a nota e devolve o resultado', async () => {
+    const { tx, service } = build();
+
+    const result = await asOwner(service);
+
+    expect(tx.practicalAssessment.updateMany).toHaveBeenCalledWith({
+      where: { id: 'pa-1', revision: 2 },
+      data: { revision: { increment: 1 } },
+    });
+    expect(tx.assessmentItem.deleteMany).toHaveBeenCalledWith({ where: { assessmentId: 'pa-1' } });
+    expect(tx.assessmentItem.createMany).toHaveBeenCalledWith({
+      data: [{ assessmentId: 'pa-1', infractionNoteId: 'n-m', observation: 'Parou' }],
+    });
+    expect(result).toEqual({
+      assessmentId: 'pa-1',
+      revision: 3,
+      score: 0,
+      participantStatus: 'NAO_RECOMENDADO',
+    });
+  });
+
+  it('a nota virada para baixo muda o participante para Não recomendado, sem consultor', async () => {
+    const { tx, service } = build();
+    await asOwner(service);
+    expect(tx.trainingParticipant.update).toHaveBeenCalledWith({
+      where: { id: 'tp-1' },
+      data: { status: 'NAO_RECOMENDADO', assignedConsultantId: null },
+    });
+  });
+
+  it('a nota virada para cima muda Não recomendado para Aprovado', async () => {
+    const { tx, service } = build(baseAssessment({ score: 0 }, { status: 'NAO_RECOMENDADO' }));
+    tx.assessmentItem.findMany.mockResolvedValue([]);
+    tx.practicalAssessment.findUniqueOrThrow.mockResolvedValue({ score: 100, revision: 3 });
+
+    const result = await asOwner(service, { knownRevision: 2, items: [] });
+
+    expect(tx.trainingParticipant.update).toHaveBeenCalledWith({
+      where: { id: 'tp-1' },
+      data: { status: 'APROVADO', assignedConsultantId: null },
+    });
+    expect(result.participantStatus).toBe('APROVADO');
+  });
+
+  it('ADMIN edita a avaliação de outro consultor, mesmo sem perfil de consultor', async () => {
+    const { service, prisma } = build();
+    prisma.user.findUnique.mockResolvedValue({ consultantId: null });
+    await expect(service.editAssessment('pa-1', dto, undefined, 'admin-1', UserRole.ADMIN)).resolves.toMatchObject({
+      revision: 3,
+    });
+  });
+
+  it('consultor que não avaliou: NOT_OWNER (409, com o código no corpo)', async () => {
+    const { service } = build(baseAssessment({ consultantId: 'c-outro' }));
+    const error = await refusal(asOwner(service));
+    expect(error.getStatus()).toBe(409);
+    expect(error.getResponse()).toMatchObject({ code: 'NOT_OWNER' });
+  });
+
+  it('usuário sem perfil de consultor também é NOT_OWNER', async () => {
+    const { service, prisma } = build();
+    prisma.user.findUnique.mockResolvedValue({ consultantId: null });
+    const error = await refusal(service.editAssessment('pa-1', dto, undefined, 'u-9', UserRole.CONSULTANT));
+    expect(error.getResponse()).toMatchObject({ code: 'NOT_OWNER' });
+  });
+
+  it.each(['CONCLUIDO', 'CANCELADO', 'PLANEJADO'])('sessão %s: SESSION_CLOSED', async (status) => {
+    const { service, tx } = build(baseAssessment({}, { training: { status } }));
+    const error = await refusal(asOwner(service));
+    expect(error.getStatus()).toBe(409);
+    expect(error.getResponse()).toMatchObject({ code: 'SESSION_CLOSED' });
+    expect(tx.assessmentItem.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('participante EM_AVALIACAO (alguém reservou para reavaliar): IN_REASSESSMENT', async () => {
+    const { service } = build(baseAssessment({}, { status: 'EM_AVALIACAO' }));
+    const error = await refusal(asOwner(service));
+    expect(error.getResponse()).toMatchObject({ code: 'IN_REASSESSMENT' });
+  });
+
+  it('knownRevision diferente da atual: REVISION_CONFLICT', async () => {
+    const { service } = build(baseAssessment({ revision: 5 }));
+    const error = await refusal(asOwner(service));
+    expect(error.getResponse()).toMatchObject({ code: 'REVISION_CONFLICT' });
+  });
+
+  it('reenvio de uma edição já aplicada (revision = known + 1, mesmas faltas): sucesso sem gravar', async () => {
+    const applied = baseAssessment(
+      { revision: 3, score: 0, items: [{ infractionNoteId: 'n-m', observation: 'Parou' }] },
+      { status: 'NAO_RECOMENDADO', certificate: null },
+    );
+    const { service, tx, storage } = build(applied);
+
+    const result = await asOwner(service);
+
+    expect(result).toEqual({
+      assessmentId: 'pa-1',
+      revision: 3,
+      score: 0,
+      participantStatus: 'NAO_RECOMENDADO',
+    });
+    expect(tx.practicalAssessment.updateMany).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it('o reenvio vale mesmo depois de a sessão ser concluída: a edição já tinha sido aceita', async () => {
+    const applied = baseAssessment(
+      { revision: 3, score: 0, items: [{ infractionNoteId: 'n-m', observation: 'Parou' }] },
+      { status: 'NAO_RECOMENDADO', training: { status: 'CONCLUIDO' } },
+    );
+    const { service } = build(applied);
+    await expect(asOwner(service)).resolves.toMatchObject({ revision: 3 });
+  });
+
+  it('revision = known + 1 mas com faltas diferentes é REVISION_CONFLICT', async () => {
+    const { service } = build(
+      baseAssessment({ revision: 3, items: [{ infractionNoteId: 'n-outra', observation: null }] }),
+    );
+    const error = await refusal(asOwner(service));
+    expect(error.getResponse()).toMatchObject({ code: 'REVISION_CONFLICT' });
+  });
+
+  it('avaliação inexistente: 404 com code NOT_FOUND', async () => {
+    const { service } = build(null);
+    const error = await refusal(asOwner(service, dto, 'nao-existe'));
+    expect(error.getStatus()).toBe(404);
+    expect(error.getResponse()).toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('nota que não existe: 400, sem gravar nada', async () => {
+    const { service, prisma, tx } = build();
+    prisma.infractionNote.findMany.mockResolvedValue([]);
+    await expect(asOwner(service)).rejects.toThrow(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.assessmentItem.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('perder a corrida da gravação (updateMany sem linha) vira REVISION_CONFLICT', async () => {
+    const { service, tx } = build();
+    tx.practicalAssessment.updateMany.mockResolvedValue({ count: 0 });
+    const error = await refusal(asOwner(service));
+    expect(error.getResponse()).toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(tx.assessmentItem.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('apaga o certificado e zera o relatório gerado, na mesma transação', async () => {
+    const { service, tx } = build();
+    await asOwner(service);
+    expect(tx.certificate.deleteMany).toHaveBeenCalledWith({ where: { trainingParticipantId: 'tp-1' } });
+    expect(tx.practicalAssessment.update).toHaveBeenCalledWith({
+      where: { id: 'pa-1' },
+      data: { reportPdfUrl: null, reportGeneratedAt: null },
+    });
+  });
+
+  it('apaga os arquivos do Storage depois da transação', async () => {
+    const { service, storage, prisma } = build();
+    await asOwner(service);
+    expect(storage.delete).toHaveBeenCalledWith('certificates', 'tp-1/c1.pdf');
+    expect(storage.delete).toHaveBeenCalledWith('reports', 'tp-1/r1.pdf');
+    expect(Math.min(...storage.delete.mock.invocationCallOrder)).toBeGreaterThan(
+      prisma.$transaction.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('falha ao apagar arquivo não derruba nem desfaz uma edição aceita', async () => {
+    const { service, storage } = build();
+    storage.delete.mockRejectedValue(new Error('storage fora do ar'));
+    await expect(asOwner(service)).resolves.toMatchObject({ revision: 3 });
+  });
+
+  it('sem certificado nem relatório gerados, não chama o Storage', async () => {
+    const { service, storage } = build(baseAssessment({ reportPdfUrl: null }, { certificate: null }));
+    await asOwner(service);
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it('a observação é normalizada e truncada como no sync', async () => {
+    const { service, tx } = build();
+    await asOwner(service, {
+      knownRevision: 2,
+      items: [
+        { infractionNoteId: 'n-a', observation: 'x'.repeat(600) },
+        { infractionNoteId: 'n-b', observation: '   ' },
+      ],
+    });
+    const rows = tx.assessmentItem.createMany.mock.calls[0][0].data;
+    expect(rows[0].observation).toHaveLength(ASSESSMENT_OBSERVATION_MAX_LENGTH);
+    expect(rows[1].observation).toBeNull();
+  });
+});
+
+describe('EditAssessmentDto', () => {
+  const check = (body: object) =>
+    validate(plainToInstance(EditAssessmentDto, body), { whitelist: true, forbidNonWhitelisted: true });
+
+  it('aceita a revisão e as faltas', async () => {
+    expect(
+      await check({ knownRevision: 0, items: [{ infractionNoteId: 'n1' }, { infractionNoteId: 'n2', observation: null }] }),
+    ).toHaveLength(0);
+  });
+
+  it('aceita editar para nenhuma falta', async () => {
+    expect(await check({ knownRevision: 1, items: [] })).toHaveLength(0);
+  });
+
+  it.each([
+    [{ knownRevision: -1, items: [] }],
+    [{ knownRevision: 1.5, items: [] }],
+    [{ items: [] }],
+    [{ knownRevision: 1 }],
+    [{ knownRevision: 1, items: [{ observation: 'sem nota' }] }],
+    [{ knownRevision: 1, items: [{ infractionNoteId: '' }] }],
+  ])('recusa %p', async (body) => {
+    expect((await check(body)).length).toBeGreaterThan(0);
+  });
+});
+
+describe('PracticalAssessmentsController.edit', () => {
+  const reflector = new Reflector();
+
+  it('exige ADMIN ou CONSULTANT, pelo RolesGuard', () => {
+    const handler = PracticalAssessmentsController.prototype.edit;
+    expect(reflector.get<UserRole[]>(ROLES_KEY, handler)).toEqual([UserRole.ADMIN, UserRole.CONSULTANT]);
+    expect(reflector.get(GUARDS_METADATA, handler)).toEqual([RolesGuard]);
+  });
+
+  it('o consultor, o usuário e o papel vêm do token', async () => {
+    const service = { editAssessment: jest.fn().mockResolvedValue({}) };
+    const controller = new PracticalAssessmentsController(service as unknown as PracticalAssessmentsService);
+    const body = { knownRevision: 1, items: [] };
+
+    await controller.edit('pa-1', body, {
+      sub: 'u-1',
+      consultantId: 'c-1',
+      role: UserRole.CONSULTANT,
+    } as JwtPayload);
+
+    expect(service.editAssessment).toHaveBeenCalledWith('pa-1', body, 'c-1', 'u-1', UserRole.CONSULTANT);
   });
 });
