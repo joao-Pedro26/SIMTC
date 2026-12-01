@@ -1552,12 +1552,19 @@ void main() {
         'R15: com o serviço parado e a reserva já recusada, confirmar o '
         'rascunho marca assignmentRefused sem outro gatilho', () async {
       await seedParticipant('tp-1');
+      // A recusa chegou com o rascunho aberto: abrir antes dela, porque o
+      // `openDraft` apaga uma recusa antiga.
+      final late = await assessments.openDraft(
+        trainingParticipantId: 'tp-1',
+        sessionId: 'sess-1',
+        ownerUserId: 'user-1',
+        consultantId: 'c-eu',
+      );
+      await reserve('tp-1', status: OfflineAssignmentStatus.refused);
       startService(participantRepository: real);
       await settle();
 
-      // A recusa chega com o rascunho já confirmado.
-      final late = await confirmed('tp-1');
-      await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+      await assessments.confirm(late.id, participantName: 'P tp-1', score: 90);
 
       await until(() async =>
           (await row(late.id)).lastError == SendFailure.assignmentRefused);
