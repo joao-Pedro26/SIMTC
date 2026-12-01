@@ -29,7 +29,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -114,6 +114,16 @@ class AppDatabase extends _$AppDatabase {
               // tabela de reservas, nova e vazia, sem chave estrangeira.
               await m.addColumn(participants, participants.assessmentStartTime);
               await m.createTable(offlineAssignments);
+            }
+            if (from < 10) {
+              // Edição de avaliação concluída (01/12/2026): o id e a revisão da
+              // avaliação no cache de participantes, e o id, a revisão aceita
+              // e o estado de edição na avaliação do aparelho. Tudo anulável.
+              await m.addColumn(participants, participants.assessmentId);
+              await m.addColumn(participants, participants.assessmentRevision);
+              await m.addColumn(localAssessments, localAssessments.remoteAssessmentId);
+              await m.addColumn(localAssessments, localAssessments.syncedRevision);
+              await m.addColumn(localAssessments, localAssessments.editedFromRevision);
             }
           });
         },

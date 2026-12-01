@@ -909,6 +909,18 @@ class $ParticipantsTable extends Participants
   late final GeneratedColumn<String> assessmentStartTime =
       GeneratedColumn<String>('assessment_start_time', aliasedName, true,
           type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _assessmentIdMeta =
+      const VerificationMeta('assessmentId');
+  @override
+  late final GeneratedColumn<String> assessmentId = GeneratedColumn<String>(
+      'assessment_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _assessmentRevisionMeta =
+      const VerificationMeta('assessmentRevision');
+  @override
+  late final GeneratedColumn<int> assessmentRevision = GeneratedColumn<int>(
+      'assessment_revision', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _cachedAtMeta =
       const VerificationMeta('cachedAt');
   @override
@@ -932,6 +944,8 @@ class $ParticipantsTable extends Participants
         cnhCategory,
         cnhExpiration,
         assessmentStartTime,
+        assessmentId,
+        assessmentRevision,
         cachedAt
       ];
   @override
@@ -1031,6 +1045,18 @@ class $ParticipantsTable extends Participants
           assessmentStartTime.isAcceptableOrUnknown(
               data['assessment_start_time']!, _assessmentStartTimeMeta));
     }
+    if (data.containsKey('assessment_id')) {
+      context.handle(
+          _assessmentIdMeta,
+          assessmentId.isAcceptableOrUnknown(
+              data['assessment_id']!, _assessmentIdMeta));
+    }
+    if (data.containsKey('assessment_revision')) {
+      context.handle(
+          _assessmentRevisionMeta,
+          assessmentRevision.isAcceptableOrUnknown(
+              data['assessment_revision']!, _assessmentRevisionMeta));
+    }
     if (data.containsKey('cached_at')) {
       context.handle(_cachedAtMeta,
           cachedAt.isAcceptableOrUnknown(data['cached_at']!, _cachedAtMeta));
@@ -1079,6 +1105,10 @@ class $ParticipantsTable extends Participants
           .read(DriftSqlType.string, data['${effectivePrefix}cnh_expiration']),
       assessmentStartTime: attachedDatabase.typeMapping.read(
           DriftSqlType.string, data['${effectivePrefix}assessment_start_time']),
+      assessmentId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}assessment_id']),
+      assessmentRevision: attachedDatabase.typeMapping.read(
+          DriftSqlType.int, data['${effectivePrefix}assessment_revision']),
       cachedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}cached_at'])!,
     );
@@ -1123,6 +1153,13 @@ class Participant extends DataClass implements Insertable<Participant> {
   /// grava `DateTime` em segundos, e perder os milissegundos faria toda
   /// reavaliação offline ser recusada (01/12/2026).
   final String? assessmentStartTime;
+
+  /// `assessment.id` e `assessment.revision` como o servidor mandou: a edição
+  /// de uma avaliação concluída (01/12/2026) precisa do id para pedir a
+  /// correção e da revisão para o servidor saber que a avaliação não mudou
+  /// desde que o aparelho a viu. Nulos sem avaliação (ou com cache anterior à v10).
+  final String? assessmentId;
+  final int? assessmentRevision;
   final DateTime cachedAt;
   const Participant(
       {required this.id,
@@ -1140,6 +1177,8 @@ class Participant extends DataClass implements Insertable<Participant> {
       this.cnhCategory,
       this.cnhExpiration,
       this.assessmentStartTime,
+      this.assessmentId,
+      this.assessmentRevision,
       required this.cachedAt});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1179,6 +1218,12 @@ class Participant extends DataClass implements Insertable<Participant> {
     if (!nullToAbsent || assessmentStartTime != null) {
       map['assessment_start_time'] = Variable<String>(assessmentStartTime);
     }
+    if (!nullToAbsent || assessmentId != null) {
+      map['assessment_id'] = Variable<String>(assessmentId);
+    }
+    if (!nullToAbsent || assessmentRevision != null) {
+      map['assessment_revision'] = Variable<int>(assessmentRevision);
+    }
     map['cached_at'] = Variable<DateTime>(cachedAt);
     return map;
   }
@@ -1216,6 +1261,12 @@ class Participant extends DataClass implements Insertable<Participant> {
       assessmentStartTime: assessmentStartTime == null && nullToAbsent
           ? const Value.absent()
           : Value(assessmentStartTime),
+      assessmentId: assessmentId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(assessmentId),
+      assessmentRevision: assessmentRevision == null && nullToAbsent
+          ? const Value.absent()
+          : Value(assessmentRevision),
       cachedAt: Value(cachedAt),
     );
   }
@@ -1243,6 +1294,8 @@ class Participant extends DataClass implements Insertable<Participant> {
       cnhExpiration: serializer.fromJson<String?>(json['cnhExpiration']),
       assessmentStartTime:
           serializer.fromJson<String?>(json['assessmentStartTime']),
+      assessmentId: serializer.fromJson<String?>(json['assessmentId']),
+      assessmentRevision: serializer.fromJson<int?>(json['assessmentRevision']),
       cachedAt: serializer.fromJson<DateTime>(json['cachedAt']),
     );
   }
@@ -1267,6 +1320,8 @@ class Participant extends DataClass implements Insertable<Participant> {
       'cnhCategory': serializer.toJson<String?>(cnhCategory),
       'cnhExpiration': serializer.toJson<String?>(cnhExpiration),
       'assessmentStartTime': serializer.toJson<String?>(assessmentStartTime),
+      'assessmentId': serializer.toJson<String?>(assessmentId),
+      'assessmentRevision': serializer.toJson<int?>(assessmentRevision),
       'cachedAt': serializer.toJson<DateTime>(cachedAt),
     };
   }
@@ -1287,6 +1342,8 @@ class Participant extends DataClass implements Insertable<Participant> {
           Value<String?> cnhCategory = const Value.absent(),
           Value<String?> cnhExpiration = const Value.absent(),
           Value<String?> assessmentStartTime = const Value.absent(),
+          Value<String?> assessmentId = const Value.absent(),
+          Value<int?> assessmentRevision = const Value.absent(),
           DateTime? cachedAt}) =>
       Participant(
         id: id ?? this.id,
@@ -1313,6 +1370,11 @@ class Participant extends DataClass implements Insertable<Participant> {
         assessmentStartTime: assessmentStartTime.present
             ? assessmentStartTime.value
             : this.assessmentStartTime,
+        assessmentId:
+            assessmentId.present ? assessmentId.value : this.assessmentId,
+        assessmentRevision: assessmentRevision.present
+            ? assessmentRevision.value
+            : this.assessmentRevision,
         cachedAt: cachedAt ?? this.cachedAt,
       );
   Participant copyWithCompanion(ParticipantsCompanion data) {
@@ -1346,6 +1408,12 @@ class Participant extends DataClass implements Insertable<Participant> {
       assessmentStartTime: data.assessmentStartTime.present
           ? data.assessmentStartTime.value
           : this.assessmentStartTime,
+      assessmentId: data.assessmentId.present
+          ? data.assessmentId.value
+          : this.assessmentId,
+      assessmentRevision: data.assessmentRevision.present
+          ? data.assessmentRevision.value
+          : this.assessmentRevision,
       cachedAt: data.cachedAt.present ? data.cachedAt.value : this.cachedAt,
     );
   }
@@ -1368,6 +1436,8 @@ class Participant extends DataClass implements Insertable<Participant> {
           ..write('cnhCategory: $cnhCategory, ')
           ..write('cnhExpiration: $cnhExpiration, ')
           ..write('assessmentStartTime: $assessmentStartTime, ')
+          ..write('assessmentId: $assessmentId, ')
+          ..write('assessmentRevision: $assessmentRevision, ')
           ..write('cachedAt: $cachedAt')
           ..write(')'))
         .toString();
@@ -1390,6 +1460,8 @@ class Participant extends DataClass implements Insertable<Participant> {
       cnhCategory,
       cnhExpiration,
       assessmentStartTime,
+      assessmentId,
+      assessmentRevision,
       cachedAt);
   @override
   bool operator ==(Object other) =>
@@ -1410,6 +1482,8 @@ class Participant extends DataClass implements Insertable<Participant> {
           other.cnhCategory == this.cnhCategory &&
           other.cnhExpiration == this.cnhExpiration &&
           other.assessmentStartTime == this.assessmentStartTime &&
+          other.assessmentId == this.assessmentId &&
+          other.assessmentRevision == this.assessmentRevision &&
           other.cachedAt == this.cachedAt);
 }
 
@@ -1429,6 +1503,8 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
   final Value<String?> cnhCategory;
   final Value<String?> cnhExpiration;
   final Value<String?> assessmentStartTime;
+  final Value<String?> assessmentId;
+  final Value<int?> assessmentRevision;
   final Value<DateTime> cachedAt;
   final Value<int> rowid;
   const ParticipantsCompanion({
@@ -1447,6 +1523,8 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
     this.cnhCategory = const Value.absent(),
     this.cnhExpiration = const Value.absent(),
     this.assessmentStartTime = const Value.absent(),
+    this.assessmentId = const Value.absent(),
+    this.assessmentRevision = const Value.absent(),
     this.cachedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -1466,6 +1544,8 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
     this.cnhCategory = const Value.absent(),
     this.cnhExpiration = const Value.absent(),
     this.assessmentStartTime = const Value.absent(),
+    this.assessmentId = const Value.absent(),
+    this.assessmentRevision = const Value.absent(),
     required DateTime cachedAt,
     this.rowid = const Value.absent(),
   })  : id = Value(id),
@@ -1491,6 +1571,8 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
     Expression<String>? cnhCategory,
     Expression<String>? cnhExpiration,
     Expression<String>? assessmentStartTime,
+    Expression<String>? assessmentId,
+    Expression<int>? assessmentRevision,
     Expression<DateTime>? cachedAt,
     Expression<int>? rowid,
   }) {
@@ -1514,6 +1596,8 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
       if (cnhExpiration != null) 'cnh_expiration': cnhExpiration,
       if (assessmentStartTime != null)
         'assessment_start_time': assessmentStartTime,
+      if (assessmentId != null) 'assessment_id': assessmentId,
+      if (assessmentRevision != null) 'assessment_revision': assessmentRevision,
       if (cachedAt != null) 'cached_at': cachedAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1535,6 +1619,8 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
       Value<String?>? cnhCategory,
       Value<String?>? cnhExpiration,
       Value<String?>? assessmentStartTime,
+      Value<String?>? assessmentId,
+      Value<int?>? assessmentRevision,
       Value<DateTime>? cachedAt,
       Value<int>? rowid}) {
     return ParticipantsCompanion(
@@ -1555,6 +1641,8 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
       cnhCategory: cnhCategory ?? this.cnhCategory,
       cnhExpiration: cnhExpiration ?? this.cnhExpiration,
       assessmentStartTime: assessmentStartTime ?? this.assessmentStartTime,
+      assessmentId: assessmentId ?? this.assessmentId,
+      assessmentRevision: assessmentRevision ?? this.assessmentRevision,
       cachedAt: cachedAt ?? this.cachedAt,
       rowid: rowid ?? this.rowid,
     );
@@ -1612,6 +1700,12 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
       map['assessment_start_time'] =
           Variable<String>(assessmentStartTime.value);
     }
+    if (assessmentId.present) {
+      map['assessment_id'] = Variable<String>(assessmentId.value);
+    }
+    if (assessmentRevision.present) {
+      map['assessment_revision'] = Variable<int>(assessmentRevision.value);
+    }
     if (cachedAt.present) {
       map['cached_at'] = Variable<DateTime>(cachedAt.value);
     }
@@ -1639,6 +1733,8 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
           ..write('cnhCategory: $cnhCategory, ')
           ..write('cnhExpiration: $cnhExpiration, ')
           ..write('assessmentStartTime: $assessmentStartTime, ')
+          ..write('assessmentId: $assessmentId, ')
+          ..write('assessmentRevision: $assessmentRevision, ')
           ..write('cachedAt: $cachedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -2977,6 +3073,24 @@ class $LocalAssessmentsTable extends LocalAssessments
   late final GeneratedColumn<double> score = GeneratedColumn<double>(
       'score', aliasedName, true,
       type: DriftSqlType.double, requiredDuringInsert: false);
+  static const VerificationMeta _remoteAssessmentIdMeta =
+      const VerificationMeta('remoteAssessmentId');
+  @override
+  late final GeneratedColumn<String> remoteAssessmentId =
+      GeneratedColumn<String>('remote_assessment_id', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _syncedRevisionMeta =
+      const VerificationMeta('syncedRevision');
+  @override
+  late final GeneratedColumn<int> syncedRevision = GeneratedColumn<int>(
+      'synced_revision', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _editedFromRevisionMeta =
+      const VerificationMeta('editedFromRevision');
+  @override
+  late final GeneratedColumn<int> editedFromRevision = GeneratedColumn<int>(
+      'edited_from_revision', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -2993,7 +3107,10 @@ class $LocalAssessmentsTable extends LocalAssessments
         updatedAt,
         ownerUserId,
         participantName,
-        score
+        score,
+        remoteAssessmentId,
+        syncedRevision,
+        editedFromRevision
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3084,6 +3201,24 @@ class $LocalAssessmentsTable extends LocalAssessments
       context.handle(
           _scoreMeta, score.isAcceptableOrUnknown(data['score']!, _scoreMeta));
     }
+    if (data.containsKey('remote_assessment_id')) {
+      context.handle(
+          _remoteAssessmentIdMeta,
+          remoteAssessmentId.isAcceptableOrUnknown(
+              data['remote_assessment_id']!, _remoteAssessmentIdMeta));
+    }
+    if (data.containsKey('synced_revision')) {
+      context.handle(
+          _syncedRevisionMeta,
+          syncedRevision.isAcceptableOrUnknown(
+              data['synced_revision']!, _syncedRevisionMeta));
+    }
+    if (data.containsKey('edited_from_revision')) {
+      context.handle(
+          _editedFromRevisionMeta,
+          editedFromRevision.isAcceptableOrUnknown(
+              data['edited_from_revision']!, _editedFromRevisionMeta));
+    }
     return context;
   }
 
@@ -3129,6 +3264,12 @@ class $LocalAssessmentsTable extends LocalAssessments
           DriftSqlType.string, data['${effectivePrefix}participant_name']),
       score: attachedDatabase.typeMapping
           .read(DriftSqlType.double, data['${effectivePrefix}score']),
+      remoteAssessmentId: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}remote_assessment_id']),
+      syncedRevision: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}synced_revision']),
+      editedFromRevision: attachedDatabase.typeMapping.read(
+          DriftSqlType.int, data['${effectivePrefix}edited_from_revision']),
     );
   }
 
@@ -3175,6 +3316,21 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
   /// % geral no "Confirmar" — o que a tela 1.6 mostrou. A linha "Na fila" e
   /// a aba Sincronizar mostram sem recalcular.
   final double? score;
+
+  /// `PracticalAssessment.id` no servidor, guardado quando o envio é aceito
+  /// (a resposta do `sync` o devolve). Nulo antes do primeiro envio aceito e
+  /// nas avaliações enviadas por versões antigas do app.
+  final String? remoteAssessmentId;
+
+  /// A `revision` que o servidor devolveu no último envio aceito: a versão das
+  /// faltas que este aparelho tem. Nula como [remoteAssessmentId].
+  final int? syncedRevision;
+
+  /// Nulo: avaliação normal. Preenchido: é uma EDIÇÃO de uma avaliação que o
+  /// servidor já aceitou, e o valor é a `revision` que o aparelho viu quando a
+  /// edição começou. É o que o servidor confere para não sobrescrever uma
+  /// avaliação que mudou (01/12/2026).
+  final int? editedFromRevision;
   const LocalAssessment(
       {required this.id,
       required this.trainingParticipantId,
@@ -3190,7 +3346,10 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
       required this.updatedAt,
       this.ownerUserId,
       this.participantName,
-      this.score});
+      this.score,
+      this.remoteAssessmentId,
+      this.syncedRevision,
+      this.editedFromRevision});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -3224,6 +3383,15 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
     if (!nullToAbsent || score != null) {
       map['score'] = Variable<double>(score);
     }
+    if (!nullToAbsent || remoteAssessmentId != null) {
+      map['remote_assessment_id'] = Variable<String>(remoteAssessmentId);
+    }
+    if (!nullToAbsent || syncedRevision != null) {
+      map['synced_revision'] = Variable<int>(syncedRevision);
+    }
+    if (!nullToAbsent || editedFromRevision != null) {
+      map['edited_from_revision'] = Variable<int>(editedFromRevision);
+    }
     return map;
   }
 
@@ -3255,6 +3423,15 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
           : Value(participantName),
       score:
           score == null && nullToAbsent ? const Value.absent() : Value(score),
+      remoteAssessmentId: remoteAssessmentId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(remoteAssessmentId),
+      syncedRevision: syncedRevision == null && nullToAbsent
+          ? const Value.absent()
+          : Value(syncedRevision),
+      editedFromRevision: editedFromRevision == null && nullToAbsent
+          ? const Value.absent()
+          : Value(editedFromRevision),
     );
   }
 
@@ -3279,6 +3456,10 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
       ownerUserId: serializer.fromJson<String?>(json['ownerUserId']),
       participantName: serializer.fromJson<String?>(json['participantName']),
       score: serializer.fromJson<double?>(json['score']),
+      remoteAssessmentId:
+          serializer.fromJson<String?>(json['remoteAssessmentId']),
+      syncedRevision: serializer.fromJson<int?>(json['syncedRevision']),
+      editedFromRevision: serializer.fromJson<int?>(json['editedFromRevision']),
     );
   }
   @override
@@ -3301,6 +3482,9 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
       'ownerUserId': serializer.toJson<String?>(ownerUserId),
       'participantName': serializer.toJson<String?>(participantName),
       'score': serializer.toJson<double?>(score),
+      'remoteAssessmentId': serializer.toJson<String?>(remoteAssessmentId),
+      'syncedRevision': serializer.toJson<int?>(syncedRevision),
+      'editedFromRevision': serializer.toJson<int?>(editedFromRevision),
     };
   }
 
@@ -3319,7 +3503,10 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
           DateTime? updatedAt,
           Value<String?> ownerUserId = const Value.absent(),
           Value<String?> participantName = const Value.absent(),
-          Value<double?> score = const Value.absent()}) =>
+          Value<double?> score = const Value.absent(),
+          Value<String?> remoteAssessmentId = const Value.absent(),
+          Value<int?> syncedRevision = const Value.absent(),
+          Value<int?> editedFromRevision = const Value.absent()}) =>
       LocalAssessment(
         id: id ?? this.id,
         trainingParticipantId:
@@ -3340,6 +3527,14 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
             ? participantName.value
             : this.participantName,
         score: score.present ? score.value : this.score,
+        remoteAssessmentId: remoteAssessmentId.present
+            ? remoteAssessmentId.value
+            : this.remoteAssessmentId,
+        syncedRevision:
+            syncedRevision.present ? syncedRevision.value : this.syncedRevision,
+        editedFromRevision: editedFromRevision.present
+            ? editedFromRevision.value
+            : this.editedFromRevision,
       );
   LocalAssessment copyWithCompanion(LocalAssessmentsCompanion data) {
     return LocalAssessment(
@@ -3368,6 +3563,15 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
           ? data.participantName.value
           : this.participantName,
       score: data.score.present ? data.score.value : this.score,
+      remoteAssessmentId: data.remoteAssessmentId.present
+          ? data.remoteAssessmentId.value
+          : this.remoteAssessmentId,
+      syncedRevision: data.syncedRevision.present
+          ? data.syncedRevision.value
+          : this.syncedRevision,
+      editedFromRevision: data.editedFromRevision.present
+          ? data.editedFromRevision.value
+          : this.editedFromRevision,
     );
   }
 
@@ -3388,7 +3592,10 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
           ..write('updatedAt: $updatedAt, ')
           ..write('ownerUserId: $ownerUserId, ')
           ..write('participantName: $participantName, ')
-          ..write('score: $score')
+          ..write('score: $score, ')
+          ..write('remoteAssessmentId: $remoteAssessmentId, ')
+          ..write('syncedRevision: $syncedRevision, ')
+          ..write('editedFromRevision: $editedFromRevision')
           ..write(')'))
         .toString();
   }
@@ -3409,7 +3616,10 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
       updatedAt,
       ownerUserId,
       participantName,
-      score);
+      score,
+      remoteAssessmentId,
+      syncedRevision,
+      editedFromRevision);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -3428,7 +3638,10 @@ class LocalAssessment extends DataClass implements Insertable<LocalAssessment> {
           other.updatedAt == this.updatedAt &&
           other.ownerUserId == this.ownerUserId &&
           other.participantName == this.participantName &&
-          other.score == this.score);
+          other.score == this.score &&
+          other.remoteAssessmentId == this.remoteAssessmentId &&
+          other.syncedRevision == this.syncedRevision &&
+          other.editedFromRevision == this.editedFromRevision);
 }
 
 class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
@@ -3447,6 +3660,9 @@ class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
   final Value<String?> ownerUserId;
   final Value<String?> participantName;
   final Value<double?> score;
+  final Value<String?> remoteAssessmentId;
+  final Value<int?> syncedRevision;
+  final Value<int?> editedFromRevision;
   final Value<int> rowid;
   const LocalAssessmentsCompanion({
     this.id = const Value.absent(),
@@ -3464,6 +3680,9 @@ class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
     this.ownerUserId = const Value.absent(),
     this.participantName = const Value.absent(),
     this.score = const Value.absent(),
+    this.remoteAssessmentId = const Value.absent(),
+    this.syncedRevision = const Value.absent(),
+    this.editedFromRevision = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   LocalAssessmentsCompanion.insert({
@@ -3482,6 +3701,9 @@ class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
     this.ownerUserId = const Value.absent(),
     this.participantName = const Value.absent(),
     this.score = const Value.absent(),
+    this.remoteAssessmentId = const Value.absent(),
+    this.syncedRevision = const Value.absent(),
+    this.editedFromRevision = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : id = Value(id),
         trainingParticipantId = Value(trainingParticipantId),
@@ -3507,6 +3729,9 @@ class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
     Expression<String>? ownerUserId,
     Expression<String>? participantName,
     Expression<double>? score,
+    Expression<String>? remoteAssessmentId,
+    Expression<int>? syncedRevision,
+    Expression<int>? editedFromRevision,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -3526,6 +3751,11 @@ class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
       if (ownerUserId != null) 'owner_user_id': ownerUserId,
       if (participantName != null) 'participant_name': participantName,
       if (score != null) 'score': score,
+      if (remoteAssessmentId != null)
+        'remote_assessment_id': remoteAssessmentId,
+      if (syncedRevision != null) 'synced_revision': syncedRevision,
+      if (editedFromRevision != null)
+        'edited_from_revision': editedFromRevision,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -3546,6 +3776,9 @@ class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
       Value<String?>? ownerUserId,
       Value<String?>? participantName,
       Value<double?>? score,
+      Value<String?>? remoteAssessmentId,
+      Value<int?>? syncedRevision,
+      Value<int?>? editedFromRevision,
       Value<int>? rowid}) {
     return LocalAssessmentsCompanion(
       id: id ?? this.id,
@@ -3564,6 +3797,9 @@ class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
       ownerUserId: ownerUserId ?? this.ownerUserId,
       participantName: participantName ?? this.participantName,
       score: score ?? this.score,
+      remoteAssessmentId: remoteAssessmentId ?? this.remoteAssessmentId,
+      syncedRevision: syncedRevision ?? this.syncedRevision,
+      editedFromRevision: editedFromRevision ?? this.editedFromRevision,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -3618,6 +3854,15 @@ class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
     if (score.present) {
       map['score'] = Variable<double>(score.value);
     }
+    if (remoteAssessmentId.present) {
+      map['remote_assessment_id'] = Variable<String>(remoteAssessmentId.value);
+    }
+    if (syncedRevision.present) {
+      map['synced_revision'] = Variable<int>(syncedRevision.value);
+    }
+    if (editedFromRevision.present) {
+      map['edited_from_revision'] = Variable<int>(editedFromRevision.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -3642,6 +3887,9 @@ class LocalAssessmentsCompanion extends UpdateCompanion<LocalAssessment> {
           ..write('ownerUserId: $ownerUserId, ')
           ..write('participantName: $participantName, ')
           ..write('score: $score, ')
+          ..write('remoteAssessmentId: $remoteAssessmentId, ')
+          ..write('syncedRevision: $syncedRevision, ')
+          ..write('editedFromRevision: $editedFromRevision, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -5306,6 +5554,8 @@ typedef $$ParticipantsTableCreateCompanionBuilder = ParticipantsCompanion
   Value<String?> cnhCategory,
   Value<String?> cnhExpiration,
   Value<String?> assessmentStartTime,
+  Value<String?> assessmentId,
+  Value<int?> assessmentRevision,
   required DateTime cachedAt,
   Value<int> rowid,
 });
@@ -5326,6 +5576,8 @@ typedef $$ParticipantsTableUpdateCompanionBuilder = ParticipantsCompanion
   Value<String?> cnhCategory,
   Value<String?> cnhExpiration,
   Value<String?> assessmentStartTime,
+  Value<String?> assessmentId,
+  Value<int?> assessmentRevision,
   Value<DateTime> cachedAt,
   Value<int> rowid,
 });
@@ -5404,6 +5656,13 @@ class $$ParticipantsTableFilterComposer
 
   ColumnFilters<String> get assessmentStartTime => $composableBuilder(
       column: $table.assessmentStartTime,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get assessmentId => $composableBuilder(
+      column: $table.assessmentId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get assessmentRevision => $composableBuilder(
+      column: $table.assessmentRevision,
       builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get cachedAt => $composableBuilder(
@@ -5487,6 +5746,14 @@ class $$ParticipantsTableOrderingComposer
       column: $table.assessmentStartTime,
       builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get assessmentId => $composableBuilder(
+      column: $table.assessmentId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get assessmentRevision => $composableBuilder(
+      column: $table.assessmentRevision,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get cachedAt => $composableBuilder(
       column: $table.cachedAt, builder: (column) => ColumnOrderings(column));
 
@@ -5562,6 +5829,12 @@ class $$ParticipantsTableAnnotationComposer
   GeneratedColumn<String> get assessmentStartTime => $composableBuilder(
       column: $table.assessmentStartTime, builder: (column) => column);
 
+  GeneratedColumn<String> get assessmentId => $composableBuilder(
+      column: $table.assessmentId, builder: (column) => column);
+
+  GeneratedColumn<int> get assessmentRevision => $composableBuilder(
+      column: $table.assessmentRevision, builder: (column) => column);
+
   GeneratedColumn<DateTime> get cachedAt =>
       $composableBuilder(column: $table.cachedAt, builder: (column) => column);
 
@@ -5624,6 +5897,8 @@ class $$ParticipantsTableTableManager extends RootTableManager<
             Value<String?> cnhCategory = const Value.absent(),
             Value<String?> cnhExpiration = const Value.absent(),
             Value<String?> assessmentStartTime = const Value.absent(),
+            Value<String?> assessmentId = const Value.absent(),
+            Value<int?> assessmentRevision = const Value.absent(),
             Value<DateTime> cachedAt = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
@@ -5643,6 +5918,8 @@ class $$ParticipantsTableTableManager extends RootTableManager<
             cnhCategory: cnhCategory,
             cnhExpiration: cnhExpiration,
             assessmentStartTime: assessmentStartTime,
+            assessmentId: assessmentId,
+            assessmentRevision: assessmentRevision,
             cachedAt: cachedAt,
             rowid: rowid,
           ),
@@ -5662,6 +5939,8 @@ class $$ParticipantsTableTableManager extends RootTableManager<
             Value<String?> cnhCategory = const Value.absent(),
             Value<String?> cnhExpiration = const Value.absent(),
             Value<String?> assessmentStartTime = const Value.absent(),
+            Value<String?> assessmentId = const Value.absent(),
+            Value<int?> assessmentRevision = const Value.absent(),
             required DateTime cachedAt,
             Value<int> rowid = const Value.absent(),
           }) =>
@@ -5681,6 +5960,8 @@ class $$ParticipantsTableTableManager extends RootTableManager<
             cnhCategory: cnhCategory,
             cnhExpiration: cnhExpiration,
             assessmentStartTime: assessmentStartTime,
+            assessmentId: assessmentId,
+            assessmentRevision: assessmentRevision,
             cachedAt: cachedAt,
             rowid: rowid,
           ),
@@ -6914,6 +7195,9 @@ typedef $$LocalAssessmentsTableCreateCompanionBuilder
   Value<String?> ownerUserId,
   Value<String?> participantName,
   Value<double?> score,
+  Value<String?> remoteAssessmentId,
+  Value<int?> syncedRevision,
+  Value<int?> editedFromRevision,
   Value<int> rowid,
 });
 typedef $$LocalAssessmentsTableUpdateCompanionBuilder
@@ -6933,6 +7217,9 @@ typedef $$LocalAssessmentsTableUpdateCompanionBuilder
   Value<String?> ownerUserId,
   Value<String?> participantName,
   Value<double?> score,
+  Value<String?> remoteAssessmentId,
+  Value<int?> syncedRevision,
+  Value<int?> editedFromRevision,
   Value<int> rowid,
 });
 
@@ -7020,6 +7307,18 @@ class $$LocalAssessmentsTableFilterComposer
   ColumnFilters<double> get score => $composableBuilder(
       column: $table.score, builder: (column) => ColumnFilters(column));
 
+  ColumnFilters<String> get remoteAssessmentId => $composableBuilder(
+      column: $table.remoteAssessmentId,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get syncedRevision => $composableBuilder(
+      column: $table.syncedRevision,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get editedFromRevision => $composableBuilder(
+      column: $table.editedFromRevision,
+      builder: (column) => ColumnFilters(column));
+
   Expression<bool> localAssessmentItemsRefs(
       Expression<bool> Function($$LocalAssessmentItemsTableFilterComposer f)
           f) {
@@ -7100,6 +7399,18 @@ class $$LocalAssessmentsTableOrderingComposer
 
   ColumnOrderings<double> get score => $composableBuilder(
       column: $table.score, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get remoteAssessmentId => $composableBuilder(
+      column: $table.remoteAssessmentId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get syncedRevision => $composableBuilder(
+      column: $table.syncedRevision,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get editedFromRevision => $composableBuilder(
+      column: $table.editedFromRevision,
+      builder: (column) => ColumnOrderings(column));
 }
 
 class $$LocalAssessmentsTableAnnotationComposer
@@ -7156,6 +7467,15 @@ class $$LocalAssessmentsTableAnnotationComposer
 
   GeneratedColumn<double> get score =>
       $composableBuilder(column: $table.score, builder: (column) => column);
+
+  GeneratedColumn<String> get remoteAssessmentId => $composableBuilder(
+      column: $table.remoteAssessmentId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncedRevision => $composableBuilder(
+      column: $table.syncedRevision, builder: (column) => column);
+
+  GeneratedColumn<int> get editedFromRevision => $composableBuilder(
+      column: $table.editedFromRevision, builder: (column) => column);
 
   Expression<T> localAssessmentItemsRefs<T extends Object>(
       Expression<T> Function($$LocalAssessmentItemsTableAnnotationComposer a)
@@ -7220,6 +7540,9 @@ class $$LocalAssessmentsTableTableManager extends RootTableManager<
             Value<String?> ownerUserId = const Value.absent(),
             Value<String?> participantName = const Value.absent(),
             Value<double?> score = const Value.absent(),
+            Value<String?> remoteAssessmentId = const Value.absent(),
+            Value<int?> syncedRevision = const Value.absent(),
+            Value<int?> editedFromRevision = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalAssessmentsCompanion(
@@ -7238,6 +7561,9 @@ class $$LocalAssessmentsTableTableManager extends RootTableManager<
             ownerUserId: ownerUserId,
             participantName: participantName,
             score: score,
+            remoteAssessmentId: remoteAssessmentId,
+            syncedRevision: syncedRevision,
+            editedFromRevision: editedFromRevision,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -7256,6 +7582,9 @@ class $$LocalAssessmentsTableTableManager extends RootTableManager<
             Value<String?> ownerUserId = const Value.absent(),
             Value<String?> participantName = const Value.absent(),
             Value<double?> score = const Value.absent(),
+            Value<String?> remoteAssessmentId = const Value.absent(),
+            Value<int?> syncedRevision = const Value.absent(),
+            Value<int?> editedFromRevision = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalAssessmentsCompanion.insert(
@@ -7274,6 +7603,9 @@ class $$LocalAssessmentsTableTableManager extends RootTableManager<
             ownerUserId: ownerUserId,
             participantName: participantName,
             score: score,
+            remoteAssessmentId: remoteAssessmentId,
+            syncedRevision: syncedRevision,
+            editedFromRevision: editedFromRevision,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0

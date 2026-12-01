@@ -514,6 +514,28 @@ void main() {
 
     final row = await migrated.select(migrated.sessions).getSingle();
 
+    // As colunas da edição de avaliação concluída (v10) existem depois de a
+    // migração passar por todas as versões.
+    await migrated.into(migrated.localAssessments).insert(
+          LocalAssessmentsCompanion.insert(
+            id: 'la-1',
+            trainingParticipantId: 'tp-1',
+            sessionId: 'sess-antiga',
+            date: DateTime(2026, 11, 20),
+            startTime: DateTime(2026, 11, 20, 9),
+            syncStatus: LocalSyncStatus.synced,
+            createdAt: DateTime(2026, 11, 20, 9),
+            updatedAt: DateTime(2026, 11, 20, 9),
+            remoteAssessmentId: const Value('pa-1'),
+            syncedRevision: const Value(2),
+            editedFromRevision: const Value(2),
+          ),
+        );
+    final local = await migrated.select(migrated.localAssessments).getSingle();
+    expect(local.remoteAssessmentId, 'pa-1');
+    expect(local.syncedRevision, 2);
+    expect(local.editedFromRevision, 2);
+
     expect(row.id, 'sess-antiga');
     expect(row.companyName, 'Bracell Celulose');
     expect(row.totalParticipants, 0);
@@ -769,6 +791,7 @@ void main() {
           raw.execute(_participantsV1);
           raw.execute(_sessionsV4);
           raw.execute(_assessmentCategoriesV1);
+          raw.execute(_localAssessmentsV8);
           raw.execute(_localAssessmentItemsV6);
           raw.execute('''
             INSERT INTO sessions (id, company_name, course_name, city, state,
@@ -818,6 +841,7 @@ void main() {
           raw.execute(_participantsV1);
           raw.execute(_sessionsV4);
           raw.execute(_assessmentCategoriesV1);
+          raw.execute(_localAssessmentsV8);
           raw.execute(_localAssessmentItemsV6);
           raw.execute('''
             INSERT INTO sessions (id, company_name, course_name, city, state,
@@ -860,6 +884,7 @@ void main() {
         file,
         setup: (raw) {
           raw.execute(_participantsV1);
+          raw.execute(_localAssessmentsV8);
           raw.execute(_localAssessmentItemsV6);
           raw.execute('''
             INSERT INTO local_assessment_items (id, local_assessment_id,

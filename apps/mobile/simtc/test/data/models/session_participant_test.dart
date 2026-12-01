@@ -157,6 +157,42 @@ void main() {
     expect(p.offlinePending, isFalse);
   });
 
+  test('guarda o id e a revisão da avaliação (edição de avaliação concluída)', () {
+    final p = SessionParticipant.fromJson(
+      json(assessment: {'id': 'pa-1', 'revision': 3, 'score': 60}),
+      sessionId: 'sess-1',
+    );
+
+    expect(p.assessmentId, 'pa-1');
+    expect(p.assessmentRevision, 3);
+  });
+
+  test('sem avaliação, o id e a revisão dela são nulos', () {
+    final p = SessionParticipant.fromJson(json(), sessionId: 'sess-1');
+
+    expect(p.assessmentId, isNull);
+    expect(p.assessmentRevision, isNull);
+  });
+
+  test('fromRow lê de volta o id e a revisão da avaliação', () {
+    final row = Participant(
+      id: 'tp-1',
+      sessionId: 'sess-1',
+      name: 'Ana Paula Ribeiro',
+      cpf: '042.118.***-**',
+      participationType: 'TEORICA_E_PRATICA',
+      status: 'APROVADO',
+      assessmentId: 'pa-1',
+      assessmentRevision: 3,
+      cachedAt: DateTime(2026, 9, 23, 9),
+    );
+
+    final p = SessionParticipant.fromRow(row);
+
+    expect(p.assessmentId, 'pa-1');
+    expect(p.assessmentRevision, 3);
+  });
+
   test('sem avaliação, o início dela é nulo', () {
     final p = SessionParticipant.fromJson(json(), sessionId: 'sess-1');
 

@@ -100,6 +100,13 @@ class Participants extends Table {
   /// grava `DateTime` em segundos, e perder os milissegundos faria toda
   /// reavaliação offline ser recusada (01/12/2026).
   TextColumn get assessmentStartTime => text().nullable()();
+
+  /// `assessment.id` e `assessment.revision` como o servidor mandou: a edição
+  /// de uma avaliação concluída (01/12/2026) precisa do id para pedir a
+  /// correção e da revisão para o servidor saber que a avaliação não mudou
+  /// desde que o aparelho a viu. Nulos sem avaliação (ou com cache anterior à v10).
+  TextColumn get assessmentId => text().nullable()();
+  IntColumn get assessmentRevision => integer().nullable()();
   DateTimeColumn get cachedAt => dateTime()();
 
   @override
@@ -205,6 +212,21 @@ class LocalAssessments extends Table {
   /// % geral no "Confirmar" — o que a tela 1.6 mostrou. A linha "Na fila" e
   /// a aba Sincronizar mostram sem recalcular.
   RealColumn get score => real().nullable()();
+
+  /// `PracticalAssessment.id` no servidor, guardado quando o envio é aceito
+  /// (a resposta do `sync` o devolve). Nulo antes do primeiro envio aceito e
+  /// nas avaliações enviadas por versões antigas do app.
+  TextColumn get remoteAssessmentId => text().nullable()();
+
+  /// A `revision` que o servidor devolveu no último envio aceito: a versão das
+  /// faltas que este aparelho tem. Nula como [remoteAssessmentId].
+  IntColumn get syncedRevision => integer().nullable()();
+
+  /// Nulo: avaliação normal. Preenchido: é uma EDIÇÃO de uma avaliação que o
+  /// servidor já aceitou, e o valor é a `revision` que o aparelho viu quando a
+  /// edição começou. É o que o servidor confere para não sobrescrever uma
+  /// avaliação que mudou (01/12/2026).
+  IntColumn get editedFromRevision => integer().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};

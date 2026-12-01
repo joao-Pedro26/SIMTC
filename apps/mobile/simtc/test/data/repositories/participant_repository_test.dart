@@ -166,6 +166,36 @@ void main() {
       expect(juliana.assessedAt!.toUtc(), DateTime.parse('2026-09-23T11:12:00.000Z'));
     });
 
+    test('grava o id e a revisão da avaliação, e nulos para quem não tem', () async {
+      await seedSession();
+      when(() => api.get<Map<String, dynamic>>(detailPath)).thenAnswer(
+        (_) async => ok(detailJson([
+          participantJson('tp-1'),
+          participantJson(
+            'tp-2',
+            status: 'APROVADO',
+            assessment: {
+              'id': 'pa-2',
+              'revision': 4,
+              'consultantId': 'c-1',
+              'startTime': '2026-09-23T10:58:00.000Z',
+              'score': 86.4,
+            },
+          ),
+        ])),
+      );
+
+      await repository.syncSession('sess-1');
+
+      final rows = await db.select(db.participants).get();
+      final sem = rows.singleWhere((r) => r.id == 'tp-1');
+      final com = rows.singleWhere((r) => r.id == 'tp-2');
+      expect(sem.assessmentId, isNull);
+      expect(sem.assessmentRevision, isNull);
+      expect(com.assessmentId, 'pa-2');
+      expect(com.assessmentRevision, 4);
+    });
+
     test(
         'atualiza a sessão com o detalhe, recalcula as contagens e marca o '
         'sync dos participantes, sem mexer no cachedAt da agenda', () async {

@@ -75,6 +75,8 @@ class SessionParticipant {
     this.cnhCategory,
     this.cnhExpiration,
     this.assessmentStartTime,
+    this.assessmentId,
+    this.assessmentRevision,
     this.offlinePending = false,
   });
 
@@ -113,6 +115,11 @@ class SessionParticipant {
   /// milissegundos: a identidade da avaliação que o aparelho viu. Nulo se não
   /// há avaliação (ou o cache é anterior à v9).
   final String? assessmentStartTime;
+
+  /// `assessment.id` e `assessment.revision` do servidor: com eles o app pede a
+  /// correção da avaliação (edição de avaliação concluída). Nulos sem avaliação.
+  final String? assessmentId;
+  final int? assessmentRevision;
 
   /// Reserva feita sem internet, ainda não confirmada pelo servidor. Nunca
   /// vem do servidor nem do cache de participantes: é a sobreposição que o
@@ -167,6 +174,8 @@ class SessionParticipant {
       cnhCategory: participant['cnhCategory'] as String?,
       cnhExpiration: calendarDateFromApi(participant['cnhExpiration']),
       assessmentStartTime: start,
+      assessmentId: assessment?['id'] as String?,
+      assessmentRevision: (assessment?['revision'] as num?)?.toInt(),
     );
   }
 
@@ -187,6 +196,8 @@ class SessionParticipant {
       cnhCategory: row.cnhCategory,
       cnhExpiration: row.cnhExpiration,
       assessmentStartTime: row.assessmentStartTime,
+      assessmentId: row.assessmentId,
+      assessmentRevision: row.assessmentRevision,
     );
   }
 }

@@ -48,6 +48,8 @@ SessionParticipant overlayOfflineAssignment(
     cnhCategory: participant.cnhCategory,
     cnhExpiration: participant.cnhExpiration,
     assessmentStartTime: participant.assessmentStartTime,
+    assessmentId: participant.assessmentId,
+    assessmentRevision: participant.assessmentRevision,
     offlinePending: true,
   );
 }
@@ -302,6 +304,8 @@ class ParticipantRepository {
                 cnhCategory: Value(p.cnhCategory),
                 cnhExpiration: Value(p.cnhExpiration),
                 assessmentStartTime: Value(p.assessmentStartTime),
+                assessmentId: Value(p.assessmentId),
+                assessmentRevision: Value(p.assessmentRevision),
                 cachedAt: now,
               ),
             );
