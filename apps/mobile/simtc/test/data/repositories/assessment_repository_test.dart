@@ -1279,6 +1279,72 @@ void main() {
       });
     });
 
+    group('iniciar a avaliação apaga a recusa antiga do dono', () {
+      setUp(seedSession);
+
+      Future<OfflineAssignment?> reservationOf(String id, String owner) {
+        return (db.select(db.offlineAssignments)
+              ..where((t) =>
+                  t.participantId.equals(id) & t.ownerUserId.equals(owner)))
+            .getSingleOrNull();
+      }
+
+      test('rascunho novo: apaga a recusa do dono', () async {
+        await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+
+        await open('tp-1');
+
+        expect(await reservationOf('tp-1', 'user-1'), isNull);
+      });
+
+      test('recusa de outro dono e reserva pendente do dono não são tocadas',
+          () async {
+        await reserve('tp-1', owner: 'user-2', status: OfflineAssignmentStatus.refused);
+        await reserve('tp-2');
+
+        await open('tp-1');
+        await open('tp-2');
+
+        expect((await reservationOf('tp-1', 'user-2'))?.status,
+            OfflineAssignmentStatus.refused);
+        expect((await reservationOf('tp-2', 'user-1'))?.status,
+            OfflineAssignmentStatus.pending);
+      });
+
+      test('rascunho próprio retomado: apaga a recusa do dono', () async {
+        final draft = await insertDraft('tp-1');
+        await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+
+        final resumed = await open('tp-1');
+
+        expect(resumed.id, draft.id);
+        expect(await reservationOf('tp-1', 'user-1'), isNull);
+      });
+
+      test('avaliação já na fila: mantém a recusa e segue segurada', () async {
+        final queued = await confirmedDraft('tp-1');
+        await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+
+        final again = await open('tp-1');
+
+        expect(again.id, queued.id);
+        expect((await reservationOf('tp-1', 'user-1'))?.status,
+            OfflineAssignmentStatus.refused);
+        expect(await repository.loadQueue('user-1'), isEmpty);
+      });
+
+      test('EvaluationInProgressException: a recusa fica', () async {
+        await insertDraft('tp-9');
+        await seedParticipant('tp-9', consultant: 'c-1', status: 'EM_AVALIACAO');
+        await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+
+        await expectLater(open('tp-1'),
+            throwsA(isA<EvaluationInProgressException>()));
+
+        expect(await reservationOf('tp-1', 'user-1'), isNotNull);
+      });
+    });
+
     group('fila de envio', () {
       test(
           'loadQueue não devolve a avaliação de participante com reserva '

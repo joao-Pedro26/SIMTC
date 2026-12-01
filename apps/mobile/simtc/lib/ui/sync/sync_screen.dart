@@ -11,6 +11,7 @@ import '../../data/services/assessment_sync_service.dart';
 import '../../data/services/connectivity_service.dart';
 import '../../data/services/local/app_database.dart';
 import '../../router.dart';
+import '../../utils/app_log.dart';
 import '../core/form_factor.dart';
 import '../core/text_scale.dart';
 import '../core/theme/app_colors.dart';
@@ -434,7 +435,12 @@ class SyncScreen extends StatelessWidget {
         onPressed: () => unawaited(
           context
               .read<ParticipantRepository>()
-              .dismissRefusedAssignment(assignment.participantId),
+              .dismissRefusedAssignment(assignment.participantId)
+              .catchError((Object e) {
+            // Falha do banco local: o aviso fica na tela e o próximo toque
+            // tenta de novo.
+            appLog('Sincronizar: não consegui dispensar a recusa ($e)');
+          }),
         ),
       ),
     );

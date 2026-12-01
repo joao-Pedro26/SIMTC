@@ -173,17 +173,21 @@ class AssessmentRepository {
       ownerUserId: ownerUserId,
     );
     if (current != null) {
-      // A avaliação confirmada não espera ninguém: é só leitura.
+      // A avaliação confirmada não espera ninguém: é só leitura. E ela segue
+      // segurada pela recusa que tiver: não se apaga a recusa dela aqui.
       if (current.syncStatus == LocalSyncStatus.draft) {
-        final newer = await findInProgressOther(
-          ownerUserId: ownerUserId,
-          consultantId: consultantId,
-          exceptTrainingParticipantId: trainingParticipantId,
-          startedAfter: current.startTime,
-        );
-        if (newer != null) {
-          throw EvaluationInProgressException(newer.trainingParticipantId);
-        }
+        await _db.transaction(() async {
+          final newer = await findInProgressOther(
+            ownerUserId: ownerUserId,
+            consultantId: consultantId,
+            exceptTrainingParticipantId: trainingParticipantId,
+            startedAfter: current.startTime,
+          );
+          if (newer != null) {
+            throw EvaluationInProgressException(newer.trainingParticipantId);
+          }
+          await _deleteOwnRefusedAssignment(trainingParticipantId, ownerUserId);
+        });
       }
       return current;
     }
@@ -204,6 +208,7 @@ class AssessmentRepository {
         throw EvaluationInProgressException(inProgress.trainingParticipantId);
       }
       if (existing != null) await _delete(existing.id);
+      await _deleteOwnRefusedAssignment(trainingParticipantId, ownerUserId);
       await _db.into(_db.localAssessments).insert(
             LocalAssessmentsCompanion.insert(
               id: id,
@@ -221,6 +226,24 @@ class AssessmentRepository {
     return await (_db.select(_db.localAssessments)
           ..where((t) => t.id.equals(id)))
         .getSingle();
+  }
+
+  /// Iniciar a avaliação apaga a recusa antiga de reserva offline do próprio
+  /// dono (só `refused`, só dele). O participante voltou para este consultor
+  /// por outro caminho (painel web, ou um assign online cuja gravação local
+  /// falhou), e a recusa velha marcaria como recusada uma avaliação válida.
+  /// Nunca é chamada no download: apagar lá soltaria uma avaliação antiga
+  /// recusada para sobrescrever a de outro consultor.
+  Future<void> _deleteOwnRefusedAssignment(
+    String trainingParticipantId,
+    String ownerUserId,
+  ) async {
+    await (_db.delete(_db.offlineAssignments)
+          ..where((t) =>
+              t.participantId.equals(trainingParticipantId) &
+              t.ownerUserId.equals(ownerUserId) &
+              t.status.equalsValue(OfflineAssignmentStatus.refused)))
+        .go();
   }
 
   /// Ver [findCurrent]: avaliação já enviada, ou rascunho de outro consultor.

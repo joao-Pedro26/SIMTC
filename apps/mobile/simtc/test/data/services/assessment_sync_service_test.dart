@@ -1146,6 +1146,21 @@ void main() {
     });
 
     test(
+        'recusa antiga + nova avaliação: openDraft apaga a recusa, e a avaliação '
+        'confirmada vai no POST sync, sem assignmentRefused', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+      final a = await confirmed('tp-1');
+      expect(await reservation('tp-1'), isNull);
+
+      startService(participantRepository: real);
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.synced);
+      expect(sent.expand((b) => b).map((p) => p['trainingParticipantId']), ['tp-1']);
+      expect((await row(a.id)).lastError, isNot(SendFailure.assignmentRefused));
+    });
+
+    test(
         'código desconhecido ou ausente continua sendo recusa, com texto padrão '
         'quando o servidor não manda o error', () async {
       await seedParticipant('tp-1');
@@ -1381,10 +1396,12 @@ void main() {
         'leva', () async {
       await seedParticipant('tp-1');
       await seedParticipant('tp-2');
-      await reserve('tp-1', status: OfflineAssignmentStatus.refused);
-      await reserve('tp-2', status: OfflineAssignmentStatus.refused);
+      // A recusa chega depois de a avaliação ser confirmada (openDraft apaga
+      // a recusa que já existia antes de iniciar).
       final pending = await confirmed('tp-1');
       final marked = await confirmed('tp-2');
+      await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+      await reserve('tp-2', status: OfflineAssignmentStatus.refused);
       await assessments.saveSendResults(
           {marked.id: SendFailure.assignmentRefused},
           at: DateTime(2026, 12, 1, 7));
@@ -1535,11 +1552,12 @@ void main() {
         'R15: com o serviço parado e a reserva já recusada, confirmar o '
         'rascunho marca assignmentRefused sem outro gatilho', () async {
       await seedParticipant('tp-1');
-      await reserve('tp-1', status: OfflineAssignmentStatus.refused);
       startService(participantRepository: real);
       await settle();
 
+      // A recusa chega com o rascunho já confirmado.
       final late = await confirmed('tp-1');
+      await reserve('tp-1', status: OfflineAssignmentStatus.refused);
 
       await until(() async =>
           (await row(late.id)).lastError == SendFailure.assignmentRefused);

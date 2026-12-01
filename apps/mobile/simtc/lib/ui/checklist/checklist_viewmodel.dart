@@ -410,7 +410,8 @@ class ChecklistViewModel extends ChangeNotifier {
   /// avaliação iniciada, apaga o rascunho — só depois que o backend confirmou;
   /// se ele recusar ou a rede falhar, nada muda no aparelho. Devolve `true`
   /// quando o participante foi liberado: a tela fecha. A tela pede
-  /// confirmação antes, e só oferece com rede.
+  /// confirmação antes, e só oferece com rede (ou, sem rede, quando a reserva
+  /// é só local: `offlinePending`).
   Future<bool> unassign() async {
     if (!canUnassign || _busy) return false;
 
