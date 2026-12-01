@@ -74,6 +74,7 @@ class AppDependencies {
     final participantRepository = ParticipantRepository(
       apiClient: apiClient,
       database: database,
+      currentUserId: () => authRepository.currentUser?.id,
     );
     final sessionConsultantRepository = SessionConsultantRepository(
       apiClient: apiClient,

@@ -11,6 +11,45 @@ import '../services/api/api_client.dart';
 import '../services/api/api_exception.dart';
 import '../services/local/app_database.dart';
 
+/// Resultado de [ParticipantRepository.assign]: o servidor confirmou, ou a
+/// reserva ficou só no aparelho (sem internet) até a fila enviá-la.
+enum AssignOutcome { confirmed, pendingOffline }
+
+/// Sobreposição da reserva offline sobre a linha do participante: enquanto a
+/// reserva do usuário logado está `pending`, o participante aparece em
+/// avaliação com ele (mantendo `score`, que marca a reavaliação) e com
+/// `offlinePending`. Reserva recusada, de outro dono ou sem usuário logado não
+/// sobrepõe nada. Função pura, testada à parte.
+SessionParticipant overlayOfflineAssignment(
+  SessionParticipant participant,
+  OfflineAssignment? assignment,
+  String? currentUserId,
+) {
+  if (assignment == null ||
+      currentUserId == null ||
+      assignment.status != OfflineAssignmentStatus.pending ||
+      assignment.ownerUserId != currentUserId) {
+    return participant;
+  }
+  return SessionParticipant(
+    id: participant.id,
+    sessionId: participant.sessionId,
+    name: participant.name,
+    maskedCpf: participant.maskedCpf,
+    participationType: participant.participationType,
+    status: ParticipantStatus.emAvaliacao,
+    assignedConsultantId: assignment.consultantId,
+    assignedConsultantName: assignment.consultantName,
+    score: participant.score,
+    assessedByConsultantId: participant.assessedByConsultantId,
+    assessedAt: participant.assessedAt,
+    cnhCategory: participant.cnhCategory,
+    cnhExpiration: participant.cnhExpiration,
+    assessmentStartTime: participant.assessmentStartTime,
+    offlinePending: true,
+  );
+}
+
 /// Participantes de uma sessão e a autoatribuição.
 ///
 /// Mesma regra do `SessionRepository`: a tela lê do banco, nunca da resposta
@@ -23,13 +62,19 @@ class ParticipantRepository {
     required ApiClient apiClient,
     required AppDatabase database,
     DateTime Function()? now,
+    String? Function()? currentUserId,
   })  : _api = apiClient,
         _db = database,
-        _now = now ?? DateTime.now;
+        _now = now ?? DateTime.now,
+        _currentUserId = currentUserId;
 
   final ApiClient _api;
   final AppDatabase _db;
   final DateTime Function() _now;
+
+  /// Quem está logado agora, para a sobreposição das reservas offline (só as
+  /// do usuário logado valem). Nulo: sem usuário, sem reserva offline.
+  final String? Function()? _currentUserId;
 
   /// Por sessão, o instante da última mudança aceita pelo backend (consultor
   /// que entrou ou saiu, participante atribuído ou liberado). Um GET pedido
@@ -51,37 +96,60 @@ class ParticipantRepository {
   static const String _addFailed =
       'Não foi possível adicionar o participante. Tente de novo.';
 
-  /// Participantes da sessão em ordem de nome. A ordem de exibição (meus
-  /// primeiro, somente teórica por último) é regra de tela e fica na
+  /// Participantes da sessão em ordem de nome, já com a sobreposição das
+  /// reservas offline do usuário logado. A ordem de exibição (meus primeiro,
+  /// somente teórica por último) é regra de tela e fica na
   /// `SessionDetailViewModel`.
+  ///
+  /// Um stream só sobre o `join`: a transação do [confirmOfflineAssignment]
+  /// (grava a linha e apaga a reserva) vira uma emissão única e coerente.
   Stream<List<SessionParticipant>> watchBySession(String sessionId) {
-    final query = _db.select(_db.participants)
-      ..where((t) => t.sessionId.equals(sessionId))
-      ..orderBy([(t) => OrderingTerm(expression: t.name)]);
+    final query = _participantsWithReservation()
+      ..where(_db.participants.sessionId.equals(sessionId))
+      ..orderBy([OrderingTerm(expression: _db.participants.name)]);
 
-    return query.watch().map(
-          (rows) =>
-              rows.map(SessionParticipant.fromRow).toList(growable: false),
-        );
+    return query.watch().map((rows) {
+      final userId = _currentUserId?.call();
+      return rows
+          .map((row) => _overlayRow(row, userId))
+          .toList(growable: false);
+    });
   }
 
   /// Um participante do cache — o cabeçalho do checklist (Fase 4). Emite
   /// nulo se ele não estiver no aparelho.
   Stream<SessionParticipant?> watchParticipant(String participantId) {
-    final query = _db.select(_db.participants)
-      ..where((t) => t.id.equals(participantId));
-    return query.watchSingleOrNull().map(
-          (row) => row == null ? null : SessionParticipant.fromRow(row),
-        );
+    final query = _participantsWithReservation()
+      ..where(_db.participants.id.equals(participantId));
+    return query.watchSingleOrNull().map((row) {
+      return row == null ? null : _overlayRow(row, _currentUserId?.call());
+    });
   }
 
   /// Uma leitura só do participante do cache; nulo se ele não estiver no
   /// aparelho. Para quem precisa do valor agora, sem assinar o stream.
   Future<SessionParticipant?> findParticipant(String participantId) async {
-    final row = await (_db.select(_db.participants)
-          ..where((t) => t.id.equals(participantId)))
-        .getSingleOrNull();
-    return row == null ? null : SessionParticipant.fromRow(row);
+    final query = _participantsWithReservation()
+      ..where(_db.participants.id.equals(participantId));
+    final row = await query.getSingleOrNull();
+    return row == null ? null : _overlayRow(row, _currentUserId?.call());
+  }
+
+  JoinedSelectStatement<HasResultSet, dynamic> _participantsWithReservation() {
+    return _db.select(_db.participants).join([
+      leftOuterJoin(
+        _db.offlineAssignments,
+        _db.offlineAssignments.participantId.equalsExp(_db.participants.id),
+      ),
+    ]);
+  }
+
+  SessionParticipant _overlayRow(TypedResult row, String? userId) {
+    return overlayOfflineAssignment(
+      SessionParticipant.fromRow(row.readTable(_db.participants)),
+      row.readTableOrNull(_db.offlineAssignments),
+      userId,
+    );
   }
 
   /// Registra que o backend acabou de aceitar uma mudança nesta sessão. Os
@@ -242,10 +310,15 @@ class ParticipantRepository {
   /// Reserva o participante para o consultor logado
   /// (`POST /practical-assessments/assign`).
   ///
-  /// Precisa de conexão por natureza: a reserva é o que impede dois
-  /// consultores de avaliarem a mesma pessoa. Com sucesso, a linha local muda
-  /// na hora — a tela não espera o re-sync para mostrar "Avaliando · você".
-  Future<Result<void>> assign(
+  /// Tenta online primeiro: a reserva é o que impede dois consultores de
+  /// avaliarem a mesma pessoa. Com sucesso, a linha local muda na hora — a
+  /// tela não espera o re-sync para mostrar "Avaliando · você".
+  ///
+  /// Só um erro de **rede** (inclui timeout) pode virar reserva offline
+  /// ([AssignOutcome.pendingOffline]), e só pelas condições de
+  /// [_reserveOffline]; 409 e demais erros seguem como falha. Se as condições
+  /// não batem, devolve a falha de rede de sempre ("precisa de internet").
+  Future<Result<AssignOutcome>> assign(
     String participantId, {
     required String consultantId,
     required String consultantName,
@@ -258,6 +331,14 @@ class ParticipantRepository {
         },
       );
     } on ApiException catch (error) {
+      if (error.isNetworkError) {
+        final offline = await _reserveOffline(
+          participantId,
+          consultantId: consultantId,
+          consultantName: consultantName,
+        );
+        if (offline != null) return offline;
+      }
       // 409 traz o motivo do conflito ("já estão em avaliação com outro
       // consultor", "aprovados não podem ser reavaliados"...), e sem rede a
       // mensagem do `ApiException` já diz o que fazer.
@@ -268,24 +349,218 @@ class ParticipantRepository {
     }
 
     try {
+      final userId = _currentUserId?.call();
       final row = await (_db.select(_db.participants)
             ..where((t) => t.id.equals(participantId)))
           .getSingleOrNull();
       if (row != null) markSessionChanged(row.sessionId);
+      await _db.transaction(() async {
+        await (_db.update(_db.participants)
+              ..where((t) => t.id.equals(participantId)))
+            .write(
+          ParticipantsCompanion(
+            status: Value(ParticipantStatus.emAvaliacao.wireValue),
+            assignedConsultantId: Value(consultantId),
+            assignedConsultantName: Value(consultantName),
+          ),
+        );
+        // Uma reserva antiga do próprio usuário (uma recusada, por exemplo)
+        // não pode ficar segurando as avaliações do participante.
+        if (userId != null) {
+          await (_db.delete(_db.offlineAssignments)
+                ..where((t) =>
+                    t.participantId.equals(participantId) &
+                    t.ownerUserId.equals(userId)))
+              .go();
+        }
+      });
+    } catch (_) {
+      // O backend já reservou — isso é o que importa. Se a escrita local
+      // falhar, o re-sync que a tela dispara em seguida corrige a linha.
+    }
+    return const Success(AssignOutcome.confirmed);
+  }
+
+  /// Reserva só no aparelho, quando o `assign` falhou por falta de rede.
+  /// Nulo: não pode (o chamador devolve a falha de rede). Tudo pelo cache:
+  /// - há usuário logado;
+  /// - a sessão está `EM_ANDAMENTO` e o participante é `TEORICA_E_PRATICA`;
+  /// - está `PENDENTE`, ou `NAO_RECOMENDADO` **com** `assessmentStartTime` (a
+  ///   identidade da avaliação vista; sem ela o servidor não teria como
+  ///   proteger a avaliação de outro consultor).
+  ///
+  /// Uma reserva de outro dono (aparelho compartilhado) não é sobrescrita; uma
+  /// própria `refused` é trocada pela nova; uma própria `pending` é mantida
+  /// (idempotente).
+  Future<Result<AssignOutcome>?> _reserveOffline(
+    String participantId, {
+    required String consultantId,
+    required String consultantName,
+  }) async {
+    final userId = _currentUserId?.call();
+    if (userId == null) return null;
+    try {
+      return await _db.transaction<Result<AssignOutcome>?>(() async {
+        final existing = await (_db.select(_db.offlineAssignments)
+              ..where((t) => t.participantId.equals(participantId)))
+            .getSingleOrNull();
+        if (existing != null) {
+          if (existing.ownerUserId != userId) return null;
+          if (existing.status == OfflineAssignmentStatus.pending) {
+            return const Success(AssignOutcome.pendingOffline);
+          }
+        }
+
+        final row = await (_db.select(_db.participants)
+              ..where((t) => t.id.equals(participantId)))
+            .getSingleOrNull();
+        if (row == null) return null;
+        final session = await (_db.select(_db.sessions)
+              ..where((t) => t.id.equals(row.sessionId)))
+            .getSingleOrNull();
+        if (session == null ||
+            SessionStatus.parse(session.status) != SessionStatus.emAndamento ||
+            ParticipationType.parse(row.participationType) !=
+                ParticipationType.teoricaEPratica) {
+          return null;
+        }
+
+        final status = ParticipantStatus.parse(row.status);
+        final String? known;
+        if (status == ParticipantStatus.pendente) {
+          known = null;
+        } else if (status == ParticipantStatus.necessitaReavaliacao &&
+            row.assessmentStartTime != null) {
+          known = row.assessmentStartTime;
+        } else {
+          return null;
+        }
+
+        // `insertOrReplace` troca a linha inteira: uma recusa antiga não deixa
+        // código, mensagem nem tentativas para trás.
+        await _db.into(_db.offlineAssignments).insert(
+              OfflineAssignmentsCompanion.insert(
+                participantId: participantId,
+                sessionId: row.sessionId,
+                ownerUserId: userId,
+                consultantId: consultantId,
+                consultantName: consultantName,
+                participantName: row.name,
+                knownAssessmentStartTime: Value(known),
+                status: OfflineAssignmentStatus.pending,
+                createdAt: _now(),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        return const Success(AssignOutcome.pendingOffline);
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reservas do dono (pendentes e recusadas), da mais antiga para a mais
+  /// nova: a aba Sincronizar e o aviso de recusa leem daqui.
+  Stream<List<OfflineAssignment>> watchOfflineAssignments(String ownerUserId) {
+    final query = _db.select(_db.offlineAssignments)
+      ..where((t) => t.ownerUserId.equals(ownerUserId))
+      ..orderBy([(t) => OrderingTerm(expression: t.createdAt)]);
+    return query.watch();
+  }
+
+  /// As reservas `pending` do dono, na ordem em que foram feitas — o lote que
+  /// o serviço envia.
+  Future<List<OfflineAssignment>> loadPendingAssignments(String ownerUserId) {
+    return (_db.select(_db.offlineAssignments)
+          ..where((t) =>
+              t.ownerUserId.equals(ownerUserId) &
+              t.status.equalsValue(OfflineAssignmentStatus.pending))
+          ..orderBy([(t) => OrderingTerm(expression: t.createdAt)]))
+        .get();
+  }
+
+  /// O servidor aceitou a reserva: grava na linha do participante o mesmo que
+  /// o `assign` online grava, apaga a reserva e marca a sessão para baixar de
+  /// novo — numa transação, para o stream emitir uma vez só e a linha nunca
+  /// voltar a "Pendente" no meio.
+  ///
+  /// Devolve `false`, sem gravar nada, se a reserva já não existe como
+  /// `pending` (foi desatribuída localmente enquanto o envio estava no ar).
+  Future<bool> confirmOfflineAssignment(String participantId) {
+    return _db.transaction(() async {
+      final reservation = await (_db.select(_db.offlineAssignments)
+            ..where((t) =>
+                t.participantId.equals(participantId) &
+                t.status.equalsValue(OfflineAssignmentStatus.pending)))
+          .getSingleOrNull();
+      if (reservation == null) return false;
+
+      // Também sem a linha do participante no cache: um GET em andamento não
+      // pode desfazer a mudança.
+      markSessionChanged(reservation.sessionId);
       await (_db.update(_db.participants)
             ..where((t) => t.id.equals(participantId)))
           .write(
         ParticipantsCompanion(
           status: Value(ParticipantStatus.emAvaliacao.wireValue),
-          assignedConsultantId: Value(consultantId),
-          assignedConsultantName: Value(consultantName),
+          assignedConsultantId: Value(reservation.consultantId),
+          assignedConsultantName: Value(reservation.consultantName),
         ),
       );
-    } catch (_) {
-      // O backend já reservou — isso é o que importa. Se a escrita local
-      // falhar, o re-sync que a tela dispara em seguida corrige a linha.
-    }
-    return const Success<void>(null);
+      await (_db.delete(_db.offlineAssignments)
+            ..where((t) => t.participantId.equals(participantId)))
+          .go();
+      return true;
+    });
+  }
+
+  /// O servidor recusou a reserva: fica `refused`, com o [code] e o texto do
+  /// app, até o consultor tocar "OK" ([dismissRefusedAssignment]). Devolve
+  /// `false`, sem gravar nada, se ela já não existe como `pending`.
+  Future<bool> refuseOfflineAssignment(
+    String participantId, {
+    required String code,
+    required String message,
+  }) async {
+    final updated = await (_db.update(_db.offlineAssignments)
+          ..where((t) =>
+              t.participantId.equals(participantId) &
+              t.status.equalsValue(OfflineAssignmentStatus.pending)))
+        .write(
+      OfflineAssignmentsCompanion(
+        status: const Value(OfflineAssignmentStatus.refused),
+        refusalCode: Value(code),
+        refusalMessage: Value(message),
+      ),
+    );
+    return updated > 0;
+  }
+
+  /// "OK" no aviso de recusa: apaga a reserva, mas só se estiver `refused`.
+  Future<void> dismissRefusedAssignment(String participantId) async {
+    await (_db.delete(_db.offlineAssignments)
+          ..where((t) =>
+              t.participantId.equals(participantId) &
+              t.status.equalsValue(OfflineAssignmentStatus.refused)))
+        .go();
+  }
+
+  /// Anota uma tentativa de envio da reserva (hora e contador).
+  Future<void> recordAssignmentAttempt(String participantId, DateTime at) {
+    return _db.transaction(() async {
+      final row = await (_db.select(_db.offlineAssignments)
+            ..where((t) => t.participantId.equals(participantId)))
+          .getSingleOrNull();
+      if (row == null) return;
+      await (_db.update(_db.offlineAssignments)
+            ..where((t) => t.participantId.equals(participantId)))
+          .write(
+        OfflineAssignmentsCompanion(
+          lastAttemptAt: Value(at),
+          attemptCount: Value(row.attemptCount + 1),
+        ),
+      );
+    });
   }
 
   /// A avaliação do participante no backend
@@ -324,7 +599,24 @@ class ParticipantRepository {
   /// hora pela mesma regra do backend: sem atribuição, e de volta ao status de
   /// antes — "Pendente" se nunca foi avaliado, ou o da nota anterior numa
   /// reavaliação.
+  ///
+  /// Com reserva offline `pending` do usuário logado, é local: apaga a reserva
+  /// e não toca na rede (o servidor nunca soube dela).
   Future<Result<void>> unassign(String participantId) async {
+    final userId = _currentUserId?.call();
+    if (userId != null) {
+      try {
+        final removed = await (_db.delete(_db.offlineAssignments)
+              ..where((t) =>
+                  t.participantId.equals(participantId) &
+                  t.ownerUserId.equals(userId) &
+                  t.status.equalsValue(OfflineAssignmentStatus.pending)))
+            .go();
+        if (removed > 0) return const Success<void>(null);
+      } catch (error) {
+        return Failure(Exception('$error'), _unassignFailed);
+      }
+    }
     try {
       await _api.post<Map<String, dynamic>>(
         _unassignPath,

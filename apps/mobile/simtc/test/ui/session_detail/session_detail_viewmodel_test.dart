@@ -686,7 +686,7 @@ void main() {
         () async {
       when(() => participants.assign('p1',
               consultantId: 'c-eu', consultantName: 'Carla Souza'))
-          .thenAnswer((_) async => const Success<void>(null));
+          .thenAnswer((_) async => const Success(AssignOutcome.confirmed));
       final vm = await ready(withParticipants: [participant('p1')]);
 
       await vm.assign('p1');
@@ -702,7 +702,7 @@ void main() {
       when(() => participants.assign('p1',
               consultantId: any(named: 'consultantId'),
               consultantName: any(named: 'consultantName')))
-          .thenAnswer((_) async => const Failure<void>(
+          .thenAnswer((_) async => const Failure<AssignOutcome>(
                 ApiException(
                   message: 'Um ou mais participantes já estão em avaliação com outro consultor',
                   statusCode: 409,
@@ -723,7 +723,7 @@ void main() {
       when(() => participants.assign('p1',
               consultantId: any(named: 'consultantId'),
               consultantName: any(named: 'consultantName')))
-          .thenAnswer((_) async => const Failure<void>(
+          .thenAnswer((_) async => const Failure<AssignOutcome>(
                 ApiException(message: 'Sem conexão com o servidor.', isNetworkError: true),
                 'Sem conexão com o servidor.',
               ));
@@ -737,7 +737,7 @@ void main() {
     });
 
     test('um segundo toque enquanto o primeiro não voltou é ignorado', () async {
-      final resposta = Completer<Result<void>>();
+      final resposta = Completer<Result<AssignOutcome>>();
       when(() => participants.assign(any(),
               consultantId: any(named: 'consultantId'),
               consultantName: any(named: 'consultantName')))
@@ -750,7 +750,7 @@ void main() {
       await vm.assign('p2');
       expect(vm.assigningParticipantId, 'p1');
 
-      resposta.complete(const Success<void>(null));
+      resposta.complete(const Success(AssignOutcome.confirmed));
       await primeiro;
 
       verify(() => participants.assign(any(),
@@ -851,7 +851,7 @@ void main() {
     test(
         'atribuir que só responde depois do dispose não tenta baixar de novo',
         () async {
-      final resposta = Completer<Result<void>>();
+      final resposta = Completer<Result<AssignOutcome>>();
       when(() => participants.assign('p1',
               consultantId: any(named: 'consultantId'),
               consultantName: any(named: 'consultantName')))
@@ -860,7 +860,7 @@ void main() {
 
       final assignFuture = vm.assign('p1');
       vm.dispose();
-      resposta.complete(const Success<void>(null));
+      resposta.complete(const Success(AssignOutcome.confirmed));
       await assignFuture;
       await pumpEventQueue();
 
@@ -877,7 +877,7 @@ void main() {
       when(() => participants.assign('p1',
               consultantId: any(named: 'consultantId'),
               consultantName: any(named: 'consultantName')))
-          .thenAnswer((_) async => const Success<void>(null));
+          .thenAnswer((_) async => const Success(AssignOutcome.confirmed));
 
       // init() dispara o primeiro refresh, que fica pendente no cache.
       final vm = build()..init();

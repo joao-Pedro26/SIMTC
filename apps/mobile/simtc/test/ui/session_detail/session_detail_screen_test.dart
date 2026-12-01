@@ -376,7 +376,7 @@ void main() {
       (tester) async {
     when(() => participants.assign('2',
             consultantId: 'c-eu', consultantName: 'Carla Souza'))
-        .thenAnswer((_) async => const Success<void>(null));
+        .thenAnswer((_) async => const Success(AssignOutcome.confirmed));
 
     await show(tester, withParticipants: [
       participant('2', 'Carlos Eduardo Nunes'),

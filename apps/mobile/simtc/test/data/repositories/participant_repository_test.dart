@@ -671,7 +671,7 @@ void main() {
 
       expect(
         result,
-        isA<Failure<void>>().having((f) => f.message, 'message',
+        isA<Failure<AssignOutcome>>().having((f) => f.message, 'message',
             'Um ou mais participantes já estão em avaliação com outro consultor'),
       );
       final row = await db.select(db.participants).getSingle();
@@ -694,7 +694,7 @@ void main() {
 
       expect(
         result,
-        isA<Failure<void>>().having((f) => f.message, 'message', 'Sem conexão'),
+        isA<Failure<AssignOutcome>>().having((f) => f.message, 'message', 'Sem conexão'),
       );
       final row = await db.select(db.participants).getSingle();
       expect(row.status, 'PENDENTE');
@@ -716,7 +716,7 @@ void main() {
 
       expect(
         result,
-        isA<Failure<void>>().having((f) => f.message, 'message',
+        isA<Failure<AssignOutcome>>().having((f) => f.message, 'message',
             'Não foi possível atribuir o participante. Tente de novo.'),
       );
     });
@@ -736,9 +736,628 @@ void main() {
 
       expect(
         result,
-        isA<Failure<void>>().having((f) => f.message, 'message',
+        isA<Failure<AssignOutcome>>().having((f) => f.message, 'message',
             'Não foi possível atribuir o participante. Tente de novo.'),
       );
+    });
+  });
+
+  group('reserva offline', () {
+    const assignPath = '/practical-assessments/assign';
+    const unassignPath = '/practical-assessments/unassign';
+    const startMs = '2026-11-20T13:05:00.123Z';
+    const noNetwork = ApiException(message: 'Sem conexão', isNetworkError: true);
+
+    late String? userId;
+
+    setUp(() {
+      userId = 'u-1';
+      repository = ParticipantRepository(
+        apiClient: api,
+        database: db,
+        currentUserId: () => userId,
+      );
+    });
+
+    Future<void> seed({
+      String sessionStatus = 'EM_ANDAMENTO',
+      String participationType = 'TEORICA_E_PRATICA',
+      String status = 'PENDENTE',
+      String? assignedConsultantId,
+      String? assessmentStartTime,
+      double? score,
+    }) async {
+      await db.into(db.sessions).insert(
+            SessionsCompanion.insert(
+              id: 'sess-1',
+              companyName: 'Bracell',
+              courseName: 'Direção Defensiva',
+              city: 'Itabira',
+              state: 'MG',
+              status: sessionStatus,
+              cachedAt: DateTime(2026, 9, 22, 8),
+            ),
+          );
+      await db.into(db.participants).insert(
+            ParticipantsCompanion.insert(
+              id: 'tp-1',
+              sessionId: 'sess-1',
+              name: 'Carlos Eduardo Nunes',
+              cpf: '187.443.***-**',
+              participationType: participationType,
+              status: status,
+              assignedConsultantId: Value(assignedConsultantId),
+              score: Value(score),
+              assessmentStartTime: Value(assessmentStartTime),
+              cachedAt: DateTime(2026, 9, 22, 8),
+            ),
+          );
+    }
+
+    Future<void> seedReservation({
+      String owner = 'u-1',
+      OfflineAssignmentStatus status = OfflineAssignmentStatus.pending,
+      String consultantId = 'c-1',
+    }) {
+      return db.into(db.offlineAssignments).insert(
+            OfflineAssignmentsCompanion.insert(
+              participantId: 'tp-1',
+              sessionId: 'sess-1',
+              ownerUserId: owner,
+              consultantId: consultantId,
+              consultantName: 'Carla Souza',
+              participantName: 'Carlos Eduardo Nunes',
+              status: status,
+              refusalCode: status == OfflineAssignmentStatus.refused
+                  ? const Value('TAKEN')
+                  : const Value.absent(),
+              attemptCount: const Value(2),
+              createdAt: DateTime(2026, 9, 22, 9),
+            ),
+          );
+    }
+
+    void networkDown() {
+      when(() => api.post<Map<String, dynamic>>(assignPath,
+          data: any(named: 'data'))).thenThrow(noNetwork);
+    }
+
+    Future<Result<AssignOutcome>> assign() => repository.assign(
+          'tp-1',
+          consultantId: 'c-1',
+          consultantName: 'Carla Souza',
+        );
+
+    Future<List<OfflineAssignment>> reservations() =>
+        db.select(db.offlineAssignments).get();
+
+    test('online: devolve confirmed e o pedido é o de sempre', () async {
+      await seed();
+      when(() => api.post<Map<String, dynamic>>(assignPath,
+          data: any(named: 'data'))).thenAnswer(
+        (_) async => Response<Map<String, dynamic>>(
+          requestOptions: RequestOptions(path: assignPath),
+          statusCode: 201,
+          data: {'assigned': 1},
+        ),
+      );
+
+      final result = await assign();
+
+      expect(result.dataOrNull, AssignOutcome.confirmed);
+      final sent = verify(() => api.post<Map<String, dynamic>>(assignPath,
+          data: captureAny(named: 'data'))).captured.single;
+      expect(sent, {
+        'participantIds': ['tp-1'],
+      });
+      expect(await reservations(), isEmpty);
+    });
+
+    test('online com sucesso apaga a reserva antiga do próprio usuário',
+        () async {
+      await seed();
+      await seedReservation(status: OfflineAssignmentStatus.refused);
+      when(() => api.post<Map<String, dynamic>>(assignPath,
+          data: any(named: 'data'))).thenAnswer(
+        (_) async => Response<Map<String, dynamic>>(
+          requestOptions: RequestOptions(path: assignPath),
+          statusCode: 201,
+          data: {'assigned': 1},
+        ),
+      );
+
+      await assign();
+
+      expect(await reservations(), isEmpty);
+    });
+
+    test(
+        'online com sucesso não apaga a reserva de outro dono do aparelho',
+        () async {
+      await seed();
+      await seedReservation(owner: 'u-2');
+      when(() => api.post<Map<String, dynamic>>(assignPath,
+          data: any(named: 'data'))).thenAnswer(
+        (_) async => Response<Map<String, dynamic>>(
+          requestOptions: RequestOptions(path: assignPath),
+          statusCode: 201,
+          data: {'assigned': 1},
+        ),
+      );
+
+      await assign();
+
+      expect((await reservations()).single.ownerUserId, 'u-2');
+    });
+
+    test(
+        'sem rede com PENDENTE e sessão em andamento: reserva sem known e a '
+        'lista mostra o participante comigo', () async {
+      await seed();
+      networkDown();
+
+      final result = await assign();
+
+      expect(result.dataOrNull, AssignOutcome.pendingOffline);
+      final row = (await reservations()).single;
+      expect(row.participantId, 'tp-1');
+      expect(row.sessionId, 'sess-1');
+      expect(row.ownerUserId, 'u-1');
+      expect(row.consultantId, 'c-1');
+      expect(row.consultantName, 'Carla Souza');
+      expect(row.participantName, 'Carlos Eduardo Nunes');
+      expect(row.knownAssessmentStartTime, isNull);
+      expect(row.status, OfflineAssignmentStatus.pending);
+      expect(row.createdAt, isNotNull);
+
+      final shown = (await repository.watchBySession('sess-1').first).single;
+      expect(shown.status, ParticipantStatus.emAvaliacao);
+      expect(shown.isWith('c-1'), isTrue);
+      expect(shown.assignedConsultantName, 'Carla Souza');
+      expect(shown.offlinePending, isTrue);
+      // A linha do cache não é tocada: a sobreposição vem da reserva.
+      final raw = await db.select(db.participants).getSingle();
+      expect(raw.status, 'PENDENTE');
+    });
+
+    test(
+        'sem rede com NAO_RECOMENDADO e assessmentStartTime: o known é a '
+        'string idêntica e o score continua na sobreposição', () async {
+      await seed(
+        status: 'NAO_RECOMENDADO',
+        score: 55,
+        assessmentStartTime: startMs,
+      );
+      networkDown();
+
+      final result = await assign();
+
+      expect(result.dataOrNull, AssignOutcome.pendingOffline);
+      expect((await reservations()).single.knownAssessmentStartTime, startMs);
+      final shown = await repository.findParticipant('tp-1');
+      expect(shown!.status, ParticipantStatus.emAvaliacao);
+      expect(shown.score, 55);
+      expect(shown.hasPreviousAssessment, isTrue);
+      expect(shown.offlinePending, isTrue);
+    });
+
+    for (final c in <(String, Future<void> Function())>[
+      (
+        'NAO_RECOMENDADO sem assessmentStartTime',
+        () => seed(status: 'NAO_RECOMENDADO', score: 55),
+      ),
+      ('sessão PLANEJADO', () => seed(sessionStatus: 'PLANEJADO')),
+      ('sessão CONCLUIDO', () => seed(sessionStatus: 'CONCLUIDO')),
+      (
+        'SOMENTE_TEORICA',
+        () => seed(participationType: 'SOMENTE_TEORICA'),
+      ),
+      (
+        'EM_AVALIACAO com outro consultor',
+        () => seed(status: 'EM_AVALIACAO', assignedConsultantId: 'c-outro'),
+      ),
+      (
+        'EM_AVALIACAO comigo',
+        () => seed(status: 'EM_AVALIACAO', assignedConsultantId: 'c-1'),
+      ),
+      ('APROVADO', () => seed(status: 'APROVADO', score: 90)),
+    ]) {
+      test('sem rede com ${c.$1}: falha de rede e nada é gravado', () async {
+        await c.$2();
+        networkDown();
+
+        final result = await assign();
+
+        expect(
+          result,
+          isA<Failure<AssignOutcome>>()
+              .having((f) => f.message, 'message', 'Sem conexão'),
+        );
+        expect(await reservations(), isEmpty);
+      });
+    }
+
+    test('sem rede e sem usuário logado: não há saída offline', () async {
+      await seed();
+      userId = null;
+      networkDown();
+
+      final result = await assign();
+
+      expect(result, isA<Failure<AssignOutcome>>());
+      expect(await reservations(), isEmpty);
+    });
+
+    test('sem rede com o participante fora do cache: falha de rede', () async {
+      await seedSession();
+      networkDown();
+
+      final result = await assign();
+
+      expect(result, isA<Failure<AssignOutcome>>());
+      expect(await reservations(), isEmpty);
+    });
+
+    test('409 devolve o motivo e nada é gravado', () async {
+      await seed();
+      when(() => api.post<Map<String, dynamic>>(assignPath,
+          data: any(named: 'data'))).thenThrow(
+        const ApiException(message: 'Já está com outro', statusCode: 409),
+      );
+
+      final result = await assign();
+
+      expect(
+        result,
+        isA<Failure<AssignOutcome>>()
+            .having((f) => f.message, 'message', 'Já está com outro'),
+      );
+      expect(await reservations(), isEmpty);
+    });
+
+    test('reserva de outro dono do aparelho não é sobrescrita', () async {
+      await seed();
+      await seedReservation(owner: 'u-2', consultantId: 'c-2');
+      networkDown();
+
+      final result = await assign();
+
+      expect(
+        result,
+        isA<Failure<AssignOutcome>>()
+            .having((f) => f.message, 'message', 'Sem conexão'),
+      );
+      final row = (await reservations()).single;
+      expect(row.ownerUserId, 'u-2');
+      expect(row.consultantId, 'c-2');
+    });
+
+    test('reserva própria recusada é trocada pela nova pendente', () async {
+      await seed();
+      await seedReservation(status: OfflineAssignmentStatus.refused);
+      networkDown();
+
+      final result = await assign();
+
+      expect(result.dataOrNull, AssignOutcome.pendingOffline);
+      final row = (await reservations()).single;
+      expect(row.status, OfflineAssignmentStatus.pending);
+      expect(row.refusalCode, isNull);
+      expect(row.attemptCount, 0);
+    });
+
+    test('reserva própria pendente: atribuir de novo é idempotente', () async {
+      await seed();
+      await seedReservation();
+      networkDown();
+
+      final result = await assign();
+
+      expect(result.dataOrNull, AssignOutcome.pendingOffline);
+      final row = (await reservations()).single;
+      expect(row.attemptCount, 2);
+      expect(row.createdAt, DateTime(2026, 9, 22, 9));
+    });
+
+    test('syncSession com reserva pendente: a sobreposição continua', () async {
+      await seed();
+      await seedReservation();
+      when(() => api.get<Map<String, dynamic>>(detailPath)).thenAnswer(
+        (_) async => ok(detailJson([participantJson('tp-1')])),
+      );
+
+      await repository.syncSession('sess-1');
+
+      final shown = (await repository.watchBySession('sess-1').first).single;
+      expect(shown.status, ParticipantStatus.emAvaliacao);
+      expect(shown.offlinePending, isTrue);
+      expect((await db.select(db.participants).getSingle()).status, 'PENDENTE');
+    });
+
+    test('syncSession guarda assessment.startTime com milissegundos intactos',
+        () async {
+      await seedSession();
+      when(() => api.get<Map<String, dynamic>>(detailPath)).thenAnswer(
+        (_) async => ok(detailJson([
+          participantJson(
+            'tp-1',
+            status: 'NAO_RECOMENDADO',
+            assessment: {
+              'consultantId': 'c-1',
+              'score': 55.0,
+              'startTime': startMs,
+              'endTime': '2026-11-20T13:30:00.000Z',
+            },
+          ),
+        ])),
+      );
+
+      await repository.syncSession('sess-1');
+
+      expect((await db.select(db.participants).getSingle()).assessmentStartTime,
+          startMs);
+      final shown = (await repository.watchBySession('sess-1').first).single;
+      expect(shown.assessmentStartTime, startMs);
+    });
+
+    test('reserva de outro dono não sobrepõe', () async {
+      await seed();
+      await seedReservation(owner: 'u-2');
+
+      final shown = (await repository.watchBySession('sess-1').first).single;
+      expect(shown.status, ParticipantStatus.pendente);
+      expect(shown.offlinePending, isFalse);
+      expect((await repository.findParticipant('tp-1'))!.offlinePending,
+          isFalse);
+    });
+
+    test('reserva recusada não sobrepõe', () async {
+      await seed();
+      await seedReservation(status: OfflineAssignmentStatus.refused);
+
+      final shown = await repository.watchParticipant('tp-1').first;
+      expect(shown!.status, ParticipantStatus.pendente);
+    });
+
+    test('sem usuário logado nenhuma reserva sobrepõe', () async {
+      await seed();
+      await seedReservation();
+      userId = null;
+
+      final shown = (await repository.watchBySession('sess-1').first).single;
+      expect(shown.status, ParticipantStatus.pendente);
+    });
+
+    test('unassign com reserva pendente é local: sem rede, apaga a reserva',
+        () async {
+      await seed();
+      await seedReservation();
+
+      final result = await repository.unassign('tp-1');
+
+      expect(result.isSuccess, isTrue);
+      expect(await reservations(), isEmpty);
+      verifyNever(() => api.post<Map<String, dynamic>>(unassignPath,
+          data: any(named: 'data')));
+      final shown = await repository.findParticipant('tp-1');
+      expect(shown!.status, ParticipantStatus.pendente);
+    });
+
+    test('unassign sem reserva própria pendente segue para a rede', () async {
+      await seed(status: 'EM_AVALIACAO', assignedConsultantId: 'c-1');
+      await seedReservation(owner: 'u-2');
+      when(() => api.post<Map<String, dynamic>>(unassignPath,
+          data: any(named: 'data'))).thenAnswer(
+        (_) async => Response<Map<String, dynamic>>(
+          requestOptions: RequestOptions(path: unassignPath),
+          statusCode: 201,
+          data: {'unassigned': 1},
+        ),
+      );
+
+      final result = await repository.unassign('tp-1');
+
+      expect(result.isSuccess, isTrue);
+      verify(() => api.post<Map<String, dynamic>>(unassignPath,
+          data: any(named: 'data'))).called(1);
+      expect((await reservations()).single.ownerUserId, 'u-2');
+    });
+
+    test(
+        'confirmOfflineAssignment: a linha vira minha sem passar por pendente '
+        'e a reserva some', () async {
+      await seed();
+      await seedReservation();
+      final emissions = <List<SessionParticipant>>[];
+      final sub = repository.watchBySession('sess-1').listen(emissions.add);
+      await pumpEventQueue();
+      expect(emissions.last.single.offlinePending, isTrue);
+
+      final confirmed = await repository.confirmOfflineAssignment('tp-1');
+      await pumpEventQueue();
+      await sub.cancel();
+
+      expect(confirmed, isTrue);
+      for (final emission in emissions) {
+        expect(emission.single.status, ParticipantStatus.emAvaliacao);
+      }
+      final last = emissions.last.single;
+      expect(last.isWith('c-1'), isTrue);
+      expect(last.assignedConsultantName, 'Carla Souza');
+      expect(last.offlinePending, isFalse);
+      expect(await reservations(), isEmpty);
+      final raw = await db.select(db.participants).getSingle();
+      expect(raw.status, 'EM_AVALIACAO');
+      expect(raw.assignedConsultantId, 'c-1');
+    });
+
+    test(
+        'confirmOfflineAssignment devolve false e não grava se a reserva não '
+        'existe mais como pendente', () async {
+      await seed();
+
+      expect(await repository.confirmOfflineAssignment('tp-1'), isFalse);
+      expect((await db.select(db.participants).getSingle()).status, 'PENDENTE');
+
+      await seedReservation(status: OfflineAssignmentStatus.refused);
+      expect(await repository.confirmOfflineAssignment('tp-1'), isFalse);
+      expect((await db.select(db.participants).getSingle()).status, 'PENDENTE');
+      expect((await reservations()).single.status,
+          OfflineAssignmentStatus.refused);
+    });
+
+    test(
+        'confirmOfflineAssignment marca a sessão: um GET em voo não desfaz, '
+        'mesmo sem a linha do participante no cache', () async {
+      await seed();
+      await seedReservation();
+      var clock = DateTime(2026, 12, 1, 10);
+      repository = ParticipantRepository(
+        apiClient: api,
+        database: db,
+        now: () => clock,
+        currentUserId: () => userId,
+      );
+      final reply = Completer<Response<Map<String, dynamic>>>();
+      when(() => api.get<Map<String, dynamic>>(detailPath))
+          .thenAnswer((_) => reply.future);
+
+      final syncing = repository.syncSession('sess-1');
+      clock = DateTime(2026, 12, 1, 10, 1);
+      // O participante saiu do cache (o GET abaixo é de antes da confirmação).
+      await (db.delete(db.participants)..where((t) => t.id.equals('tp-1'))).go();
+      expect(await repository.confirmOfflineAssignment('tp-1'), isTrue);
+      reply.complete(ok(detailJson([participantJson('tp-1')])));
+      final result = await syncing;
+
+      expect(result.isSuccess, isTrue);
+      // Não gravou o GET antigo: a lista continua como estava, sem ele.
+      expect(await db.select(db.participants).get(), isEmpty);
+    });
+
+    test('refuseOfflineAssignment guarda código e texto; false se não pendente',
+        () async {
+      await seed();
+      await seedReservation();
+
+      final refused = await repository.refuseOfflineAssignment(
+        'tp-1',
+        code: 'TAKEN',
+        message: 'Outro consultor ficou com este participante.',
+      );
+      expect(refused, isTrue);
+      final row = (await reservations()).single;
+      expect(row.status, OfflineAssignmentStatus.refused);
+      expect(row.refusalCode, 'TAKEN');
+      expect(row.refusalMessage, 'Outro consultor ficou com este participante.');
+
+      final again = await repository.refuseOfflineAssignment('tp-1',
+          code: 'OUTRO', message: 'x');
+      expect(again, isFalse);
+      expect((await reservations()).single.refusalCode, 'TAKEN');
+      expect(
+        await repository.refuseOfflineAssignment('tp-9', code: 'A', message: 'x'),
+        isFalse,
+      );
+    });
+
+    test('dismissRefusedAssignment só apaga reserva recusada', () async {
+      await seed();
+      await seedReservation();
+
+      await repository.dismissRefusedAssignment('tp-1');
+      expect(await reservations(), hasLength(1));
+
+      await repository.refuseOfflineAssignment('tp-1',
+          code: 'TAKEN', message: 'x');
+      await repository.dismissRefusedAssignment('tp-1');
+      expect(await reservations(), isEmpty);
+    });
+
+    test('loadPendingAssignments e watchOfflineAssignments filtram pelo dono',
+        () async {
+      await seed();
+      await seedReservation();
+
+      final pending = await repository.loadPendingAssignments('u-1');
+      expect(pending.single.participantId, 'tp-1');
+      expect(await repository.loadPendingAssignments('u-2'), isEmpty);
+
+      await repository.refuseOfflineAssignment('tp-1',
+          code: 'TAKEN', message: 'x');
+      expect(await repository.loadPendingAssignments('u-1'), isEmpty);
+      final watched = await repository.watchOfflineAssignments('u-1').first;
+      expect(watched.single.status, OfflineAssignmentStatus.refused);
+      expect(await repository.watchOfflineAssignments('u-2').first, isEmpty);
+    });
+
+    test('recordAssignmentAttempt guarda a hora e conta a tentativa', () async {
+      await seed();
+      await seedReservation();
+      final at = DateTime(2026, 12, 1, 11);
+
+      await repository.recordAssignmentAttempt('tp-1', at);
+
+      final row = (await reservations()).single;
+      expect(row.lastAttemptAt, at);
+      expect(row.attemptCount, 3);
+      // Participante sem reserva: não faz nada.
+      await repository.recordAssignmentAttempt('tp-9', at);
+    });
+  });
+
+  group('overlayOfflineAssignment', () {
+    const base = SessionParticipant(
+      id: 'tp-1',
+      sessionId: 'sess-1',
+      name: 'Carlos',
+      maskedCpf: '187.443.***-**',
+      participationType: ParticipationType.teoricaEPratica,
+      status: ParticipantStatus.necessitaReavaliacao,
+      score: 55,
+      assessmentStartTime: '2026-11-20T13:05:00.123Z',
+    );
+
+    OfflineAssignment reservation({
+      String owner = 'u-1',
+      OfflineAssignmentStatus status = OfflineAssignmentStatus.pending,
+    }) {
+      return OfflineAssignment(
+        participantId: 'tp-1',
+        sessionId: 'sess-1',
+        ownerUserId: owner,
+        consultantId: 'c-1',
+        consultantName: 'Carla Souza',
+        participantName: 'Carlos',
+        status: status,
+        createdAt: DateTime(2026, 12, 1),
+        attemptCount: 0,
+      );
+    }
+
+    test('reserva pendente do usuário logado vira em avaliação, mantendo o score',
+        () {
+      final shown = overlayOfflineAssignment(base, reservation(), 'u-1');
+
+      expect(shown.status, ParticipantStatus.emAvaliacao);
+      expect(shown.isWith('c-1'), isTrue);
+      expect(shown.assignedConsultantName, 'Carla Souza');
+      expect(shown.score, 55);
+      expect(shown.assessmentStartTime, '2026-11-20T13:05:00.123Z');
+      expect(shown.offlinePending, isTrue);
+    });
+
+    test('sem reserva, de outro dono, recusada ou sem usuário: não muda nada',
+        () {
+      expect(overlayOfflineAssignment(base, null, 'u-1'), same(base));
+      expect(overlayOfflineAssignment(base, reservation(owner: 'u-2'), 'u-1'),
+          same(base));
+      expect(
+        overlayOfflineAssignment(base,
+            reservation(status: OfflineAssignmentStatus.refused), 'u-1'),
+        same(base),
+      );
+      expect(overlayOfflineAssignment(base, reservation(), null), same(base));
     });
   });
 
