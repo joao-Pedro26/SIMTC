@@ -115,14 +115,30 @@ class AssessmentRepository {
   /// outro consultor. O rascunho continua guardado, mas não segura mais a
   /// regra de uma avaliação por vez — antes, bloqueava o "Iniciar avaliação"
   /// de todos os outros participantes, sem saída na interface.
+  ///
+  /// Uma reserva offline `pending` do mesmo dono e consultor (01/12/2026)
+  /// vale como o participante estar com ele: a linha do cache segue
+  /// "Pendente" (ou "Não recomendado") até o servidor aceitar, e sem isso o
+  /// rascunho contaria como presa e a regra de uma avaliação por vez cairia
+  /// justo sem internet.
   Future<bool> _canStillOpen(LocalAssessment draft, String consultantId) async {
     final participant = await (_db.select(_db.participants)
           ..where((t) => t.id.equals(draft.trainingParticipantId)))
         .getSingleOrNull();
-    if (participant == null ||
-        participant.status != ParticipantStatus.emAvaliacao.wireValue ||
-        participant.assignedConsultantId != consultantId) {
-      return false;
+    if (participant == null) return false;
+
+    final withConsultant =
+        participant.status == ParticipantStatus.emAvaliacao.wireValue &&
+            participant.assignedConsultantId == consultantId;
+    if (!withConsultant) {
+      final reservation = await (_db.select(_db.offlineAssignments)
+            ..where((t) =>
+                t.participantId.equals(participant.id) &
+                t.ownerUserId.equals(draft.ownerUserId ?? '') &
+                t.consultantId.equals(consultantId) &
+                t.status.equalsValue(OfflineAssignmentStatus.pending)))
+          .getSingleOrNull();
+      if (reservation == null) return false;
     }
 
     final session = await (_db.select(_db.sessions)
@@ -358,9 +374,59 @@ class AssessmentRepository {
   Stream<List<LocalAssessment>> watchQueue(String ownerUserId) =>
       _queueOf(ownerUserId).watch();
 
-  /// A mesma fila de [watchQueue], lida uma vez — é o que o envio manda.
-  Future<List<LocalAssessment>> loadQueue(String ownerUserId) =>
-      _queueOf(ownerUserId).get();
+  /// A mesma fila de [watchQueue], lida uma vez — é o que o envio manda, sem
+  /// as avaliações seguradas: a de um participante com reserva offline
+  /// `pending` ou `refused` do mesmo dono não vai no `POST /sync` (voltaria
+  /// `NOT_ASSIGNED` e se perderia antes de a reserva ser tentada).
+  Future<List<LocalAssessment>> loadQueue(String ownerUserId) async {
+    final queue = await _queueOf(ownerUserId).get();
+    if (queue.isEmpty) return queue;
+    final held = await _reservedParticipantIds(ownerUserId);
+    if (held.isEmpty) return queue;
+    return [
+      for (final assessment in queue)
+        if (!held.contains(assessment.trainingParticipantId)) assessment,
+    ];
+  }
+
+  /// As avaliações confirmadas (`pendingSync`/`error`) de [ownerUserId] cujo
+  /// participante tem reserva `refused` e que ainda não levam o motivo
+  /// [reason] — as que o serviço precisa marcar com a recusa. As que já estão
+  /// em `error` com [reason] ficam de fora: nada de escrita repetida.
+  Future<List<LocalAssessment>> loadRefusedUnmarked(
+    String ownerUserId, {
+    required String reason,
+  }) async {
+    final refused = await _reservedParticipantIds(
+      ownerUserId,
+      status: OfflineAssignmentStatus.refused,
+    );
+    if (refused.isEmpty) return const [];
+    final queue = await _queueOf(ownerUserId).get();
+    return [
+      for (final assessment in queue)
+        if (refused.contains(assessment.trainingParticipantId) &&
+            !(assessment.syncStatus == LocalSyncStatus.error &&
+                assessment.lastError == reason))
+          assessment,
+    ];
+  }
+
+  /// Participantes com reserva offline de [ownerUserId] — de qualquer
+  /// situação, ou só de [status].
+  Future<Set<String>> _reservedParticipantIds(
+    String ownerUserId, {
+    OfflineAssignmentStatus? status,
+  }) async {
+    final rows = await (_db.select(_db.offlineAssignments)
+          ..where((t) =>
+              t.ownerUserId.equals(ownerUserId) &
+              (status == null
+                  ? const Constant(true)
+                  : t.status.equalsValue(status))))
+        .get();
+    return {for (final row in rows) row.participantId};
+  }
 
   /// O lote tem marcações e o catálogo não está no aparelho — o "Limpar
   /// cache local" apagou e a Home ainda não baixou de novo (Fase 8A).
@@ -390,13 +456,15 @@ class AssessmentRepository {
 
   /// Avisa quando muda algo que decide se outra avaliação está em andamento
   /// ([findInProgressOther]): as avaliações do aparelho ou os participantes
-  /// (um deles liberado prende a avaliação dele). Não emite ao assinar. O
-  /// checklist confere de novo o "Você já está avaliando…" (Fase 8D).
+  /// (um deles liberado prende a avaliação dele) ou as reservas offline (uma
+  /// reserva pendente segura o rascunho, [_canStillOpen]). Não emite ao
+  /// assinar. O checklist confere de novo o "Você já está avaliando…" (Fase 8D).
   Stream<void> watchInProgressChanges() {
     return _db
         .tableUpdates(TableUpdateQuery.onAllTables([
           _db.localAssessments,
           _db.participants,
+          _db.offlineAssignments,
         ]))
         .map((_) {});
   }

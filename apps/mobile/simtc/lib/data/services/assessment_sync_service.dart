@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart' show Response;
 import 'package:flutter/foundation.dart';
 
 import '../../utils/app_log.dart';
 import '../../utils/result.dart';
+import '../models/session_participant.dart';
 import '../repositories/assessment_repository.dart';
 import '../repositories/participant_repository.dart';
 import 'api/api_client.dart';
@@ -33,9 +35,15 @@ abstract final class SendFailure {
   /// O código que o backend manda junto com a recusa de [notAssigned].
   static const String notAssignedCode = 'NOT_ASSIGNED';
 
+  /// O servidor recusou a reserva offline do participante (`TAKEN`,
+  /// `ALREADY_ASSESSED`...): a avaliação confirmada dele nunca chegou a ser
+  /// enviada e não será (01/12/2026). Marca a avaliação, não a reserva.
+  static const String assignmentRefused =
+      'outro consultor ficou com o participante';
+
   /// As recusas do servidor: tentar de novo sozinho não resolve, e a aba
   /// Sincronizar oferece o "Descartar".
-  static const Set<String> refusals = {refused, notAssigned};
+  static const Set<String> refusals = {refused, notAssigned, assignmentRefused};
 }
 
 /// Envia ao backend a fila de avaliações confirmadas (Fase 5A).
@@ -56,6 +64,13 @@ abstract final class SendFailure {
 /// O backend responde 201 mesmo recusando itens, então o resultado é lido
 /// item a item. Reenviar é seguro: o backend atualiza o registro do
 /// participante em vez de criar outro.
+///
+/// Antes da fila, as reservas offline de participantes (atribuição feita sem
+/// internet, 01/12/2026) vão em `POST /practical-assessments/assign-offline`,
+/// em lotes de [assignChunkSize]: uma avaliação cuja reserva ainda não foi
+/// aceita não vai no `sync` (voltaria `NOT_ASSIGNED`). Reenviar uma reserva é
+/// idempotente no servidor, por isso a troca de usuário no meio do caminho só
+/// descarta o resultado.
 ///
 /// Depois de um envio aceito, a sessão é baixada de novo, para a linha do
 /// participante sair de "comigo" no cache (revisão de 30/09/2026). Se esse
@@ -106,10 +121,19 @@ class AssessmentSyncService extends ChangeNotifier {
   ];
 
   static const String syncPath = '/practical-assessments/sync';
+  static const String assignOfflinePath = '/practical-assessments/assign-offline';
+
+  /// Reservas por `POST assign-offline`: o servidor aceita até 200, e o
+  /// timeout do cliente (20 s) não comporta um lote desses em rede ruim.
+  static const int assignChunkSize = 20;
+
+  static const String _refusalFallbackMessage =
+      'O servidor não aceitou a atribuição deste participante.';
 
   StreamSubscription<List<LocalAssessment>>? _queueSubscription;
   StreamSubscription<DateTime?>? _lastSyncedSubscription;
   StreamSubscription<bool>? _catalogSubscription;
+  StreamSubscription<List<OfflineAssignment>>? _assignmentsSubscription;
   StreamSubscription<void>? _reconnectSubscription;
   Timer? _retryTimer;
 
@@ -144,6 +168,16 @@ class AssessmentSyncService extends ChangeNotifier {
   /// também dispara envio — nas seguintes, só item `pendingSync` novo.
   bool _firstQueueEmission = false;
 
+  /// Situação da reserva offline de cada participante do usuário logado, da
+  /// última leitura do banco.
+  Map<String, OfflineAssignmentStatus> _reservations = const {};
+
+  /// Participantes com reserva `pending` na leitura anterior: só um id que não
+  /// estava aqui dispara envio — contar uma tentativa reemite o stream e não
+  /// pode virar laço.
+  Set<String> _knownPendingReservations = const {};
+  bool _hasPendingAssignments = false;
+
   List<LocalAssessment> _queue = const [];
   Set<String> _sendingIds = const {};
   DateTime? _lastSyncedAt;
@@ -171,6 +205,9 @@ class AssessmentSyncService extends ChangeNotifier {
   /// (Fase 8D). A aba Sincronizar diz por que a fila não saiu.
   bool get isWaitingForCatalog => _waitingForCatalog;
 
+  /// Há reserva offline esperando para ser enviada (`pending`, não recusada).
+  bool get hasPendingAssignments => _hasPendingAssignments;
+
   /// Começa a seguir o usuário logado, a fila dele e a conexão. Chamado uma
   /// vez, pelo `AppDependencies`.
   void start() {
@@ -192,7 +229,11 @@ class AssessmentSyncService extends ChangeNotifier {
     _queueSubscription?.cancel();
     _lastSyncedSubscription?.cancel();
     _catalogSubscription?.cancel();
+    _assignmentsSubscription?.cancel();
     _queue = const [];
+    _reservations = const {};
+    _knownPendingReservations = const {};
+    _hasPendingAssignments = false;
     _lastSyncedAt = null;
     _waitingForCatalog = false;
     _firstQueueEmission = false;
@@ -234,6 +275,12 @@ class AssessmentSyncService extends ChangeNotifier {
       onError: (Object error) =>
           appLog('Leitura da última sincronização falhou: $error'),
     );
+    _assignmentsSubscription =
+        _participants.watchOfflineAssignments(userId).listen(
+              _onAssignments,
+              onError: (Object error) =>
+                  appLog('Leitura das reservas offline falhou: $error'),
+            );
     _catalogSubscription = _assessments.watchHasCatalog().listen(
       (hasCatalog) {
         // Com uma rodada no ar, o catálogo pode ter chegado depois de ela ver
@@ -262,9 +309,33 @@ class AssessmentSyncService extends ChangeNotifier {
       return;
     }
 
+    // Avaliação de participante com reserva `pending` fica segurada: não é
+    // item novo, ou uma outra avaliação falhando e a segurada repetiriam o
+    // envio sem espera. Com a reserva `refused` conta: a rodada a marca com
+    // [SendFailure.assignmentRefused] e ela deixa de ser `pendingSync`.
     final hasNew = queue.any((a) =>
-        a.syncStatus == LocalSyncStatus.pendingSync && !_sendingIds.contains(a.id));
+        a.syncStatus == LocalSyncStatus.pendingSync &&
+        !_sendingIds.contains(a.id) &&
+        _reservations[a.trainingParticipantId] !=
+            OfflineAssignmentStatus.pending);
     if (hasNew) unawaited(syncNow());
+  }
+
+  void _onAssignments(List<OfflineAssignment> assignments) {
+    _reservations = {for (final a in assignments) a.participantId: a.status};
+    final pending = {
+      for (final a in assignments)
+        if (a.status == OfflineAssignmentStatus.pending) a.participantId,
+    };
+    final isNew = pending.difference(_knownPendingReservations).isNotEmpty;
+    _knownPendingReservations = pending;
+
+    final has = pending.isNotEmpty;
+    if (has != _hasPendingAssignments) {
+      _hasPendingAssignments = has;
+      notifyListeners();
+    }
+    if (isNew) unawaited(syncNow());
   }
 
   /// "Descartar" da aba Sincronizar (decisão de 01/10/2026): apaga do
@@ -333,9 +404,24 @@ class AssessmentSyncService extends ChangeNotifier {
     unawaited(_refreshPendingSessions());
 
     _retryTimer?.cancel();
+
+    // As reservas offline vão antes: uma avaliação só pode ir no `sync` depois
+    // de a reserva dela ser aceita.
+    final assignments = await _sendAssignments(userId);
+    if (assignments == _AssignmentsRound.stop || _userId != userId) return;
+    await _markRefusedAssessments(userId);
+    if (_userId != userId) return;
+    final unsent = assignments == _AssignmentsRound.unsent;
+
     final batch = await _assessments.loadQueue(userId);
     if (batch.isEmpty) {
-      _failures = 0;
+      // Reserva que não saiu mantém a espera crescente: zerá-la aqui faria o
+      // servidor sem o endpoint receber um POST a cada 30 s para sempre.
+      if (unsent) {
+        _scheduleRetry();
+      } else {
+        _failures = 0;
+      }
       _setWaitingForCatalog(false);
       return;
     }
@@ -383,7 +469,8 @@ class AssessmentSyncService extends ChangeNotifier {
 
     await _assessments.saveSendResults(results, at: _now());
 
-    if (results.values.any((failure) => failure != null)) {
+    // Uma tentativa só por rodada, falhem as reservas, o sync ou os dois.
+    if (unsent || results.values.any((failure) => failure != null)) {
       _scheduleRetry();
     } else {
       _failures = 0;
@@ -396,11 +483,162 @@ class AssessmentSyncService extends ChangeNotifier {
       for (final a in batch)
         if (results[a.id] == null) a.sessionId,
     };
-    if (accepted.isNotEmpty) {
-      _reacceptedInFlight.addAll(accepted.intersection(_refreshingSessions));
-      _sessionsToRefresh.addAll(accepted);
-      unawaited(_refreshPendingSessions());
+    _markSessionsToRefresh(accepted);
+  }
+
+  /// Põe as sessões na lista de quem precisa ser baixado de novo e começa o
+  /// download, com o cuidado da [_reacceptedInFlight] para um download em voo
+  /// que pode ter saído antes da mudança.
+  void _markSessionsToRefresh(Set<String> sessionIds) {
+    if (sessionIds.isEmpty) return;
+    _reacceptedInFlight.addAll(sessionIds.intersection(_refreshingSessions));
+    _sessionsToRefresh.addAll(sessionIds);
+    unawaited(_refreshPendingSessions());
+  }
+
+  /// Envia as reservas `pending` de [userId], em lotes de [assignChunkSize],
+  /// um lote por vez e o resultado de cada um aplicado antes do seguinte.
+  /// Falha de rede, 5xx, 404 (servidor ainda sem o endpoint) e demais erros
+  /// mantêm a reserva pendente — com a tentativa anotada — e param nesse lote:
+  /// os seguintes ficam como estão. 401 acaba a rodada como na fila.
+  Future<_AssignmentsRound> _sendAssignments(String userId) async {
+    final pending = await _participants.loadPendingAssignments(userId);
+    if (pending.isEmpty) return _AssignmentsRound.done;
+
+    for (var start = 0; start < pending.length; start += assignChunkSize) {
+      // Antes de cada POST: ele levaria o token de quem está logado agora, e
+      // nunca as reservas de quem saiu.
+      if (_userId != userId) return _AssignmentsRound.stop;
+      final chunk = pending.sublist(
+        start,
+        math.min(start + assignChunkSize, pending.length),
+      );
+
+      final Response<List<dynamic>> response;
+      try {
+        response = await _api.post<List<dynamic>>(
+          assignOfflinePath,
+          data: {
+            'claims': [
+              for (final reservation in chunk)
+                {
+                  'participantId': reservation.participantId,
+                  'knownAssessmentStartTime': reservation.knownAssessmentStartTime,
+                },
+            ],
+          },
+        );
+      } on ApiException catch (error) {
+        if (error.statusCode == 401) {
+          if (_userId == userId) _scheduleRetry();
+          return _AssignmentsRound.stop;
+        }
+        appLog('Envio das reservas offline falhou: ${error.message}');
+        await _recordAttempts(chunk);
+        return _AssignmentsRound.unsent;
+      }
+
+      // Trocou de usuário durante o POST: não aplica nada (reenviar é
+      // idempotente no servidor).
+      if (_userId != userId) return _AssignmentsRound.stop;
+
+      final outcome = _assignmentOutcomes(response.data);
+      final sessions = <String>{};
+      var unsent = false;
+      for (final reservation in chunk) {
+        final item = outcome[reservation.participantId];
+        if (item == null) {
+          unsent = true;
+          await _participants.recordAssignmentAttempt(
+              reservation.participantId, _now());
+        } else if (item.fulfilled) {
+          await _applyAccepted(reservation);
+          sessions.add(reservation.sessionId);
+        } else {
+          final refused = await _participants.refuseOfflineAssignment(
+            reservation.participantId,
+            code: item.code,
+            message: item.message,
+          );
+          if (refused) sessions.add(reservation.sessionId);
+        }
+      }
+      if (_userId == userId) _markSessionsToRefresh(sessions);
+      if (unsent) return _AssignmentsRound.unsent;
     }
+    return _AssignmentsRound.done;
+  }
+
+  /// O servidor aceitou [reservation].
+  ///
+  /// `confirmOfflineAssignment` falso: a reserva sumiu enquanto o envio estava
+  /// no ar (desatribuída localmente, ou um `assign` online a trocou). O
+  /// servidor agora tem o participante com este consultor: se a linha local
+  /// não diz isso, libera-o no servidor (melhor esforço, nunca lança).
+  Future<void> _applyAccepted(OfflineAssignment reservation) async {
+    final confirmed =
+        await _participants.confirmOfflineAssignment(reservation.participantId);
+    if (confirmed) return;
+    try {
+      final local =
+          await _participants.findParticipant(reservation.participantId);
+      final stillWithHim = local?.status == ParticipantStatus.emAvaliacao &&
+          local?.assignedConsultantId == reservation.consultantId;
+      if (stillWithHim) return;
+      await _participants.unassign(reservation.participantId);
+    } catch (error) {
+      appLog('Não foi possível liberar a reserva desfeita: $error');
+    }
+  }
+
+  Future<void> _recordAttempts(List<OfflineAssignment> chunk) async {
+    for (final reservation in chunk) {
+      await _participants.recordAssignmentAttempt(
+          reservation.participantId, _now());
+    }
+  }
+
+  /// Marca com [SendFailure.assignmentRefused] as avaliações confirmadas de
+  /// quem teve a reserva recusada e ainda não levam o motivo — a recusa de
+  /// agora, uma avaliação confirmada depois dela, ou uma rodada que morreu
+  /// entre recusar e marcar.
+  Future<void> _markRefusedAssessments(String userId) async {
+    final unmarked = await _assessments.loadRefusedUnmarked(
+      userId,
+      reason: SendFailure.assignmentRefused,
+    );
+    if (unmarked.isEmpty || _userId != userId) return;
+    await _assessments.saveSendResults(
+      {for (final a in unmarked) a.id: SendFailure.assignmentRefused},
+      at: _now(),
+    );
+  }
+
+  /// `{participantId: resultado}` da resposta de `assign-offline`: `[{
+  /// participantId, status: 'fulfilled' | 'rejected', error, code }]`. Item
+  /// ausente ou fora do formato não entra: é falha de envio, tenta de novo.
+  static Map<String, _AssignmentOutcome> _assignmentOutcomes(Object? body) {
+    if (body is! List) return const {};
+    final outcome = <String, _AssignmentOutcome>{};
+    for (final item in body.whereType<Map<dynamic, dynamic>>()) {
+      final id = item['participantId'];
+      if (id is! String) continue;
+      switch (item['status']) {
+        case 'fulfilled':
+          outcome[id] = const _AssignmentOutcome.fulfilled();
+        case 'rejected':
+          final error = item['error'];
+          final code = item['code'];
+          appLog('Reserva de $id recusada: $error ($code)');
+          outcome[id] = _AssignmentOutcome.rejected(
+            code: code is String ? code : '',
+            message: error is String && error.isNotEmpty
+                ? error
+                : _refusalFallbackMessage,
+          );
+      }
+    }
+    return outcome;
   }
 
   /// Tenta de novo, um de cada vez, o download das sessões de
@@ -494,7 +732,35 @@ class AssessmentSyncService extends ChangeNotifier {
     _queueSubscription?.cancel();
     _lastSyncedSubscription?.cancel();
     _catalogSubscription?.cancel();
+    _assignmentsSubscription?.cancel();
     _reconnectSubscription?.cancel();
     super.dispose();
   }
+}
+
+/// Como terminou o envio das reservas offline numa rodada.
+enum _AssignmentsRound {
+  /// Nada pendente, ou tudo respondido.
+  done,
+
+  /// Alguma reserva continua pendente (rede, 5xx, 404, item ausente): a rodada
+  /// segue com a fila e agenda a nova tentativa.
+  unsent,
+
+  /// 401 ou troca de usuário: a rodada acaba aqui.
+  stop,
+}
+
+/// O resultado de uma reserva na resposta de `assign-offline`.
+class _AssignmentOutcome {
+  const _AssignmentOutcome.fulfilled()
+      : fulfilled = true,
+        code = '',
+        message = '';
+  const _AssignmentOutcome.rejected({required this.code, required this.message})
+      : fulfilled = false;
+
+  final bool fulfilled;
+  final String code;
+  final String message;
 }

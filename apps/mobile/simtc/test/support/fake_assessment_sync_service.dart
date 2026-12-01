@@ -22,7 +22,9 @@ class FakeAssessmentSyncService extends AssessmentSyncService {
     Set<String> sendingIds = const {},
     DateTime? lastSyncedAt,
     bool waitingForCatalog = false,
+    bool hasPendingAssignments = false,
   })  : _queue = queue,
+        _hasPendingAssignments = hasPendingAssignments,
         _sendingIds = sendingIds,
         _lastSyncedAt = lastSyncedAt,
         _waitingForCatalog = waitingForCatalog,
@@ -39,6 +41,7 @@ class FakeAssessmentSyncService extends AssessmentSyncService {
   Set<String> _sendingIds;
   final DateTime? _lastSyncedAt;
   final bool _waitingForCatalog;
+  final bool _hasPendingAssignments;
 
   /// Quantas vezes a tela pediu para enviar agora.
   int syncNowCalls = 0;
@@ -72,6 +75,9 @@ class FakeAssessmentSyncService extends AssessmentSyncService {
 
   @override
   bool get isWaitingForCatalog => _waitingForCatalog;
+
+  @override
+  bool get hasPendingAssignments => _hasPendingAssignments;
 
   @override
   Future<void> syncNow() async => syncNowCalls++;

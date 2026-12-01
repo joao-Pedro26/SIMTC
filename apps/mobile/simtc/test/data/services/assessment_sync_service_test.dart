@@ -22,6 +22,24 @@ class _MockParticipantRepository extends Mock implements ParticipantRepository {
 
 class _MockConnectivity extends Mock implements Connectivity {}
 
+/// O repositório de participantes de verdade (reservas offline no banco), só
+/// que o download de pós-envio é registrado em vez de ir à rede.
+class _RealParticipants extends ParticipantRepository {
+  _RealParticipants({
+    required super.apiClient,
+    required super.database,
+    required super.currentUserId,
+  });
+
+  final List<String> refreshed = [];
+
+  @override
+  Future<Result<int>> syncSession(String sessionId) async {
+    refreshed.add(sessionId);
+    return const Success(0);
+  }
+}
+
 /// O repositório de verdade, com uma falha ao entrar: o `claimUnowned` e a
 /// primeira leitura da fila podem quebrar (erro do banco local).
 class _FailingEntryRepository extends AssessmentRepository {
@@ -140,6 +158,15 @@ void main() {
     });
   }
 
+  /// Só o `POST sync` falha; o `assign-offline` segue o que o teste definiu.
+  void failWithOnSync(ApiException error) {
+    when(() => api.post<List<dynamic>>(AssessmentSyncService.syncPath,
+        data: any(named: 'data'))).thenAnswer((invocation) async {
+      sent.add(payloadOf(invocation));
+      throw error;
+    });
+  }
+
   Future<void> useConnectivity(ConnectivityResult result) async {
     when(plugin.checkConnectivity).thenAnswer((_) async => [result]);
     connectivity.dispose();
@@ -162,6 +189,11 @@ void main() {
     sent = [];
     when(() => participants.syncSession(any()))
         .thenAnswer((_) async => const Success(0));
+    // Sem reservas offline: o serviço as lê a cada rodada e as segue.
+    when(() => participants.watchOfflineAssignments(any()))
+        .thenAnswer((_) => const Stream<List<OfflineAssignment>>.empty());
+    when(() => participants.loadPendingAssignments(any()))
+        .thenAnswer((_) async => const <OfflineAssignment>[]);
     acceptAll();
   });
 
@@ -177,12 +209,13 @@ void main() {
   AssessmentSyncService startService({
     List<Duration> retryDelays = const [Duration(hours: 1)],
     AssessmentRepository? repository,
+    ParticipantRepository? participantRepository,
     DateTime Function()? now,
   }) {
     final started = AssessmentSyncService(
       apiClient: api,
       assessments: repository ?? assessments,
-      participants: participants,
+      participants: participantRepository ?? participants,
       connectivity: connectivity,
       authChanges: user,
       currentUserId: () => user.value,
@@ -926,6 +959,541 @@ void main() {
 
       expect(calls, hasLength(1),
           reason: 'trocar de usuário esqueceu a sessão pendente');
+    });
+  });
+  group('reservas offline enviadas antes da fila (atribuição sem internet)', () {
+    late _RealParticipants real;
+
+    /// A ordem em que os POSTs chegaram ao "backend": `assign` e `sync`.
+    late List<String> order;
+
+    /// Os `claims` de cada `POST assign-offline`.
+    late List<List<Map<String, dynamic>>> assignCalls;
+
+    /// O que o `POST assign-offline` responde (ou lança), dado o lote.
+    late FutureOr<Response<List<dynamic>>> Function(List<Map<String, dynamic>>)
+        assignHandler;
+
+    Response<List<dynamic>> assignReply(List<Map<String, dynamic>> items) {
+      return Response<List<dynamic>>(
+        requestOptions:
+            RequestOptions(path: AssessmentSyncService.assignOfflinePath),
+        statusCode: 201,
+        data: items,
+      );
+    }
+
+    Map<String, dynamic> fulfilled(String id) =>
+        {'participantId': id, 'status': 'fulfilled'};
+
+    Map<String, dynamic> rejected(String id, {String? code, String? error}) => {
+          'participantId': id,
+          'status': 'rejected',
+          if (error != null) 'error': error,
+          if (code != null) 'code': code,
+        };
+
+    setUp(() async {
+      real = _RealParticipants(
+        apiClient: api,
+        database: db,
+        currentUserId: () => user.value,
+      );
+      order = [];
+      assignCalls = [];
+      assignHandler = (claims) => assignReply(
+          [for (final c in claims) fulfilled(c['participantId'] as String)]);
+      when(() => api.post<List<dynamic>>(AssessmentSyncService.syncPath,
+          data: any(named: 'data'))).thenAnswer((invocation) async {
+        order.add('sync');
+        final payload = payloadOf(invocation);
+        sent.add(payload);
+        return reply(payload, (_) => null);
+      });
+      when(() => api.post<List<dynamic>>(AssessmentSyncService.assignOfflinePath,
+          data: any(named: 'data'))).thenAnswer((invocation) async {
+        order.add('assign');
+        final data = invocation.namedArguments[#data] as Map<String, dynamic>;
+        final claims = (data['claims'] as List).cast<Map<String, dynamic>>();
+        assignCalls.add(claims);
+        return assignHandler(claims);
+      });
+      await db.into(db.sessions).insert(SessionsCompanion.insert(
+            id: 'sess-1',
+            companyName: 'Bracell',
+            courseName: 'Direção Defensiva',
+            city: 'Itabira',
+            state: 'MG',
+            status: 'EM_ANDAMENTO',
+            cachedAt: DateTime(2026, 12, 1, 8),
+          ));
+    });
+
+    Future<void> seedParticipant(
+      String id, {
+      String status = 'PENDENTE',
+      String? consultant,
+    }) {
+      return db.into(db.participants).insert(ParticipantsCompanion.insert(
+            id: id,
+            sessionId: 'sess-1',
+            name: 'Participante $id',
+            cpf: '042.118.***-**',
+            participationType: 'TEORICA_E_PRATICA',
+            status: status,
+            assignedConsultantId: Value(consultant),
+            cachedAt: DateTime(2026, 12, 1, 8),
+          ));
+    }
+
+    Future<void> reserve(
+      String id, {
+      String? known,
+      String owner = 'user-1',
+      OfflineAssignmentStatus status = OfflineAssignmentStatus.pending,
+      DateTime? createdAt,
+    }) async {
+      await db.into(db.offlineAssignments).insert(OfflineAssignmentsCompanion.insert(
+            participantId: id,
+            sessionId: 'sess-1',
+            ownerUserId: owner,
+            consultantId: 'c-1',
+            consultantName: 'Consultor Um',
+            participantName: 'Participante $id',
+            knownAssessmentStartTime: Value(known),
+            status: status,
+            createdAt: createdAt ?? DateTime(2026, 12, 1, 8),
+          ));
+    }
+
+    Future<OfflineAssignment?> reservation(String id) {
+      return (db.select(db.offlineAssignments)
+            ..where((t) => t.participantId.equals(id)))
+          .getSingleOrNull();
+    }
+
+    Future<Participant> participantRow(String id) {
+      return (db.select(db.participants)..where((t) => t.id.equals(id))).getSingle();
+    }
+
+    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 60));
+
+    test(
+        'o POST assign-offline sai antes do POST sync, com o startTime gravado; '
+        'a aceita entra no lote dessa rodada', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1', known: '2026-11-20T13:05:00.123Z');
+      final a = await confirmed('tp-1');
+
+      startService(participantRepository: real);
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.synced);
+      expect(order, ['assign', 'sync']);
+      expect(assignCalls.single, [
+        {'participantId': 'tp-1', 'knownAssessmentStartTime': '2026-11-20T13:05:00.123Z'},
+      ]);
+      expect(sent.single.single['trainingParticipantId'], 'tp-1');
+      expect(await reservation('tp-1'), isNull);
+      final participant = await participantRow('tp-1');
+      expect(participant.status, 'EM_AVALIACAO');
+      expect(participant.assignedConsultantId, 'c-1');
+      expect(real.refreshed, contains('sess-1'));
+    });
+
+    test('sem avaliação anterior, knownAssessmentStartTime vai como nulo',
+        () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1');
+
+      startService(participantRepository: real);
+
+      await until(() => assignCalls.isNotEmpty);
+      expect(assignCalls.single.single.containsKey('knownAssessmentStartTime'), isTrue);
+      expect(assignCalls.single.single['knownAssessmentStartTime'], isNull);
+      await until(() async => await reservation('tp-1') == null);
+    });
+
+    test(
+        'recusada (TAKEN): a reserva fica refused com o código, a avaliação '
+        'confirmada leva assignmentRefused e não vai no sync, e a sessão é '
+        'baixada de novo', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1');
+      final held = await confirmed('tp-1');
+      final free = await confirmed('tp-2');
+      assignHandler = (_) => assignReply([
+            rejected('tp-1',
+                code: 'TAKEN',
+                error: 'Outro consultor ficou com este participante antes de a sua atribuição chegar.'),
+          ]);
+
+      final sync = startService(participantRepository: real);
+
+      await until(() async => await statusOf(free.id) == LocalSyncStatus.synced);
+      await until(() async =>
+          (await row(held.id)).lastError == SendFailure.assignmentRefused);
+      final refused = (await reservation('tp-1'))!;
+      expect(refused.status, OfflineAssignmentStatus.refused);
+      expect(refused.refusalCode, 'TAKEN');
+      expect(refused.refusalMessage, contains('Outro consultor'));
+      expect(await statusOf(held.id), LocalSyncStatus.error);
+      expect(sent.expand((b) => b).map((p) => p['trainingParticipantId']), ['tp-2']);
+      expect(real.refreshed, contains('sess-1'));
+      expect(SendFailure.refusals, contains(SendFailure.assignmentRefused));
+      expect(SendFailure.assignmentRefused, 'outro consultor ficou com o participante');
+      await until(() => !sync.isSending);
+    });
+
+    test(
+        'código desconhecido ou ausente continua sendo recusa, com texto padrão '
+        'quando o servidor não manda o error', () async {
+      await seedParticipant('tp-1');
+      await seedParticipant('tp-2');
+      await reserve('tp-1');
+      await reserve('tp-2');
+      assignHandler = (_) => assignReply([
+            rejected('tp-1', code: 'OUTRA_COISA', error: 'texto do servidor'),
+            rejected('tp-2'),
+          ]);
+
+      startService(participantRepository: real);
+
+      await until(() async =>
+          (await reservation('tp-1'))?.status == OfflineAssignmentStatus.refused &&
+          (await reservation('tp-2'))?.status == OfflineAssignmentStatus.refused);
+      final first = (await reservation('tp-1'))!;
+      final second = (await reservation('tp-2'))!;
+      expect(first.refusalCode, 'OUTRA_COISA');
+      expect(first.refusalMessage, 'texto do servidor');
+      expect(second.refusalCode, '');
+      expect(second.refusalMessage, isNotEmpty);
+    });
+
+    for (final error in [
+      semRede,
+      const ApiException(message: 'x', statusCode: 503),
+      const ApiException(message: 'Cannot POST', statusCode: 404),
+    ]) {
+      test(
+          'falha ($error) mantém a reserva pendente, segura a avaliação dela, '
+          'manda as outras e agenda nova tentativa', () async {
+        await seedParticipant('tp-1');
+        await reserve('tp-1');
+        final held = await confirmed('tp-1');
+        final free = await confirmed('tp-2');
+        assignHandler = (_) => throw error;
+
+        startService(
+            retryDelays: const [Duration(milliseconds: 40)],
+            participantRepository: real);
+
+        await until(() async => await statusOf(free.id) == LocalSyncStatus.synced);
+        expect(order.take(2), ['assign', 'sync']);
+        expect((await reservation('tp-1'))!.status, OfflineAssignmentStatus.pending);
+        expect((await reservation('tp-1'))!.attemptCount, greaterThanOrEqualTo(1));
+        expect(await statusOf(held.id), LocalSyncStatus.pendingSync);
+        expect(sent.expand((b) => b).map((p) => p['trainingParticipantId']), ['tp-2']);
+
+        // A retentativa sai sozinha e, com o servidor de volta, a reserva passa.
+        assignHandler = (claims) => assignReply([fulfilled('tp-1')]);
+        await until(() async => await statusOf(held.id) == LocalSyncStatus.synced);
+        expect(await reservation('tp-1'), isNull);
+      });
+    }
+
+    test('401: nada é marcado, a fila não sai e tenta mais tarde', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1');
+      final free = await confirmed('tp-2');
+      assignHandler =
+          (_) => throw const ApiException(message: 'Unauthorized', statusCode: 401);
+
+      startService(
+          retryDelays: const [Duration(milliseconds: 30)],
+          participantRepository: real);
+
+      await until(() => assignCalls.length >= 2);
+      expect(sent, isEmpty, reason: 'a rodada acabou no 401');
+      expect(await statusOf(free.id), LocalSyncStatus.pendingSync);
+      final kept = (await reservation('tp-1'))!;
+      expect(kept.status, OfflineAssignmentStatus.pending);
+      expect(kept.attemptCount, 0);
+    });
+
+    test(
+        'trocar de usuário com o envio a caminho não aplica nada e não manda '
+        'a fila: reenviar é seguro no servidor', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1');
+      await confirmed('tp-1');
+      final gate = Completer<Response<List<dynamic>>>();
+      assignHandler = (_) => gate.future;
+
+      startService(participantRepository: real);
+      await until(() => assignCalls.isNotEmpty);
+
+      user.value = 'user-2';
+      gate.complete(assignReply([fulfilled('tp-1')]));
+      await settle();
+
+      expect((await reservation('tp-1'))!.status, OfflineAssignmentStatus.pending);
+      expect((await participantRow('tp-1')).status, 'PENDENTE');
+      expect(sent, isEmpty);
+    });
+
+    test(
+        'aceita para uma reserva que sumiu no meio (desatribuída localmente): '
+        'chama o unassign e baixa a sessão', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1');
+      final gate = Completer<Response<List<dynamic>>>();
+      assignHandler = (_) => gate.future;
+      Map<String, dynamic>? unassignBody;
+      when(() => api.post<Map<String, dynamic>>('/practical-assessments/unassign',
+          data: any(named: 'data'))).thenAnswer((invocation) async {
+        unassignBody = invocation.namedArguments[#data] as Map<String, dynamic>;
+        return Response<Map<String, dynamic>>(
+          requestOptions: RequestOptions(path: '/practical-assessments/unassign'),
+          statusCode: 201,
+          data: <String, dynamic>{},
+        );
+      });
+
+      startService(participantRepository: real);
+      await until(() => assignCalls.isNotEmpty);
+      expect(await real.unassign('tp-1'), isA<Success<void>>());
+      gate.complete(assignReply([fulfilled('tp-1')]));
+
+      await until(() => unassignBody != null);
+      expect(unassignBody, {
+        'participantIds': ['tp-1'],
+      });
+      await until(() => real.refreshed.contains('sess-1'));
+    });
+
+    test(
+        'reserva que sumiu porque um assign online a trocou (linha já em '
+        'avaliação com ela) não chama o unassign', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1');
+      final gate = Completer<Response<List<dynamic>>>();
+      assignHandler = (_) => gate.future;
+      var unassigned = false;
+      when(() => api.post<Map<String, dynamic>>('/practical-assessments/unassign',
+          data: any(named: 'data'))).thenAnswer((_) async {
+        unassigned = true;
+        throw semRede;
+      });
+
+      startService(participantRepository: real);
+      await until(() => assignCalls.isNotEmpty);
+      await db.delete(db.offlineAssignments).go();
+      await (db.update(db.participants)..where((t) => t.id.equals('tp-1'))).write(
+          const ParticipantsCompanion(
+              status: Value('EM_AVALIACAO'), assignedConsultantId: Value('c-1')));
+      gate.complete(assignReply([fulfilled('tp-1')]));
+
+      await until(() => real.refreshed.contains('sess-1'));
+      expect(unassigned, isFalse);
+    });
+
+    test(
+        'reserva nova pendente gravada no banco dispara o envio; contar uma '
+        'tentativa não dispara outro', () async {
+      await seedParticipant('tp-1');
+      assignHandler = (_) => throw const ApiException(message: 'x', statusCode: 404);
+      startService(
+          retryDelays: const [Duration(hours: 1)], participantRepository: real);
+      await settle();
+      expect(assignCalls, isEmpty);
+
+      await reserve('tp-1');
+
+      await until(() => assignCalls.length == 1);
+      await until(() async => (await reservation('tp-1'))!.attemptCount == 1);
+      await settle();
+      expect(assignCalls, hasLength(1), reason: 'só a espera da retentativa repete');
+    });
+
+    test(
+        'uma avaliação segurada + outra com erro 500 + reserva em 404 não '
+        'viram laço: um POST de cada, até a espera da retentativa', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1');
+      await confirmed('tp-1');
+      final failing = await confirmed('tp-2');
+      assignHandler = (_) => throw const ApiException(message: 'x', statusCode: 404);
+      failWithOnSync(const ApiException(message: 'x', statusCode: 500));
+
+      startService(
+          retryDelays: const [Duration(hours: 1)], participantRepository: real);
+
+      await until(() async => await statusOf(failing.id) == LocalSyncStatus.error);
+      await settle();
+      // Na abertura a fila e as reservas disparam uma rodada cada (a segunda
+      // repete a primeira): no máximo duas, e depois só a espera da retentativa.
+      final assigns = assignCalls.length;
+      final syncs = sent.length;
+      expect(assigns, lessThanOrEqualTo(2));
+      expect(syncs, lessThanOrEqualTo(2));
+      await settle();
+      await settle();
+      expect(assignCalls, hasLength(assigns));
+      expect(sent, hasLength(syncs));
+    });
+
+    test(
+        'rodada com reservas sem enviar não zera a espera crescente nem a '
+        'avança duas vezes (404 sozinho, e 404 junto de falha no sync)', () async {
+      const delays = [
+        Duration(milliseconds: 30),
+        Duration(milliseconds: 80),
+        Duration(hours: 1),
+      ];
+      await seedParticipant('tp-1');
+      await reserve('tp-1');
+      assignHandler = (_) => throw const ApiException(message: 'x', statusCode: 404);
+
+      startService(retryDelays: delays, participantRepository: real);
+
+      await until(() => assignCalls.length >= 3);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(assignCalls, hasLength(3), reason: '30 ms, 80 ms e depois 1 h');
+
+      service!.dispose();
+      service = null;
+      assignCalls.clear();
+      final failing = await confirmed('tp-2');
+      failWithOnSync(const ApiException(message: 'x', statusCode: 500));
+      startService(retryDelays: delays, participantRepository: real);
+
+      await until(() => assignCalls.length >= 3);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(assignCalls, hasLength(3),
+          reason: 'reserva e sync falhando na mesma rodada avançam a espera uma vez');
+      expect(await statusOf(failing.id), LocalSyncStatus.error);
+    });
+
+    test(
+        'avaliação confirmada depois da recusa, ou que sobrou de uma rodada '
+        'interrompida, também leva assignmentRefused — sem reescrever a que já '
+        'leva', () async {
+      await seedParticipant('tp-1');
+      await seedParticipant('tp-2');
+      await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+      await reserve('tp-2', status: OfflineAssignmentStatus.refused);
+      final pending = await confirmed('tp-1');
+      final marked = await confirmed('tp-2');
+      await assessments.saveSendResults(
+          {marked.id: SendFailure.assignmentRefused},
+          at: DateTime(2026, 12, 1, 7));
+      final attempts = (await row(marked.id)).attemptCount;
+
+      final sync = startService(participantRepository: real);
+
+      await until(() async =>
+          (await row(pending.id)).lastError == SendFailure.assignmentRefused);
+      expect(sent, isEmpty);
+      await sync.syncNow();
+      expect((await row(marked.id)).attemptCount, attempts);
+      expect((await row(pending.id)).attemptCount, 1);
+    });
+
+    test(
+        'lotes de 20, em sequência: o primeiro é aplicado antes do segundo e a '
+        'falha de um lote deixa os seguintes pendentes', () async {
+      for (var i = 0; i < 45; i++) {
+        final id = 'tp-${i.toString().padLeft(2, '0')}';
+        await seedParticipant(id);
+        await reserve(id, createdAt: DateTime(2026, 12, 1, 8, 0, i));
+      }
+      var call = 0;
+      assignHandler = (claims) {
+        call++;
+        if (call == 2) throw const ApiException(message: 'x', statusCode: 503);
+        return assignReply(
+            [for (final c in claims) fulfilled(c['participantId'] as String)]);
+      };
+
+      startService(
+          retryDelays: const [Duration(hours: 1)], participantRepository: real);
+
+      await until(() => assignCalls.length == 2);
+      await settle();
+      expect(assignCalls.map((c) => c.length), [20, 20]);
+      expect(assignCalls[0].first['participantId'], 'tp-00');
+      expect(assignCalls[1].first['participantId'], 'tp-20');
+      expect(await db.select(db.offlineAssignments).get(), hasLength(25));
+      expect(await reservation('tp-00'), isNull, reason: 'o 1º lote foi aplicado');
+      expect((await reservation('tp-20'))!.attemptCount, 1);
+      expect((await reservation('tp-40'))!.attemptCount, 0, reason: 'o 3º nem saiu');
+    });
+
+    test(
+        'item que a resposta não cita, ou corpo fora do formato, é falha de '
+        'envio: fica pendente e conta a tentativa', () async {
+      await seedParticipant('tp-1');
+      await seedParticipant('tp-2');
+      await reserve('tp-1');
+      await reserve('tp-2');
+      assignHandler = (_) => assignReply([fulfilled('tp-1')]);
+
+      startService(
+          retryDelays: const [Duration(hours: 1)], participantRepository: real);
+
+      await until(() async => await reservation('tp-1') == null);
+      await until(() async => (await reservation('tp-2'))?.attemptCount == 1);
+      expect((await reservation('tp-2'))!.status, OfflineAssignmentStatus.pending);
+
+      assignHandler = (_) => Response<List<dynamic>>(
+            requestOptions:
+                RequestOptions(path: AssessmentSyncService.assignOfflinePath),
+            statusCode: 201,
+            data: [
+              {'status': 'fulfilled'},
+              'lixo',
+            ],
+          );
+      await service!.syncNow();
+      expect((await reservation('tp-2'))!.attemptCount, 2);
+      expect((await reservation('tp-2'))!.status, OfflineAssignmentStatus.pending);
+    });
+
+    test(
+        'hasPendingAssignments é verdadeiro só com reserva pendente, avisa ao '
+        'mudar e zera na troca de usuário', () async {
+      await seedParticipant('tp-1');
+      assignHandler = (_) => throw const ApiException(message: 'x', statusCode: 404);
+      final sync = startService(
+          retryDelays: const [Duration(hours: 1)], participantRepository: real);
+      var notified = 0;
+      sync.addListener(() => notified++);
+      await settle();
+      expect(sync.hasPendingAssignments, isFalse);
+
+      await reserve('tp-1');
+      await until(() => sync.hasPendingAssignments);
+      expect(notified, greaterThan(0));
+
+      user.value = 'user-2';
+      expect(sync.hasPendingAssignments, isFalse);
+
+      user.value = 'user-1';
+      await until(() => sync.hasPendingAssignments);
+      await db.update(db.offlineAssignments).write(const OfflineAssignmentsCompanion(
+          status: Value(OfflineAssignmentStatus.refused)));
+      await until(() => !sync.hasPendingAssignments);
+    });
+
+    test('reservas de outro dono não saem no nome de quem está logado', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1', owner: 'user-2');
+
+      startService(participantRepository: real);
+      await settle();
+
+      expect(assignCalls, isEmpty);
+      expect((await reservation('tp-1'))!.status, OfflineAssignmentStatus.pending);
     });
   });
 }

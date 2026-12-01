@@ -1178,4 +1178,149 @@ void main() {
       expect(seen, [false, true, false]);
     });
   });
+  group('reservas offline (atribuição sem internet)', () {
+    Future<void> reserve(
+      String participantId, {
+      String owner = 'user-1',
+      String consultant = 'c-1',
+      OfflineAssignmentStatus status = OfflineAssignmentStatus.pending,
+    }) {
+      return db.into(db.offlineAssignments).insert(
+            OfflineAssignmentsCompanion.insert(
+              participantId: participantId,
+              sessionId: 'sess-1',
+              ownerUserId: owner,
+              consultantId: consultant,
+              consultantName: 'Consultor',
+              participantName: 'Participante $participantId',
+              status: status,
+              createdAt: DateTime(2026, 12, 1, 8),
+            ),
+          );
+    }
+
+    Future<LocalAssessment> confirmedDraft(String participantId) async {
+      final draft = await insertDraft(participantId);
+      await repository.confirm(draft.id, participantName: 'P', score: 90);
+      return draft;
+    }
+
+    group('um por vez', () {
+      setUp(seedSession);
+
+      Future<LocalAssessment?> other(String except) {
+        return repository.findInProgressOther(
+          ownerUserId: 'user-1',
+          consultantId: 'c-1',
+          exceptTrainingParticipantId: except,
+        );
+      }
+
+      test(
+          'o rascunho de quem tem reserva pendente do dono ainda bloqueia, '
+          'mesmo com a linha do participante "Pendente"', () async {
+        await seedParticipant('tp-1', consultant: null, status: 'PENDENTE');
+        final draft = await insertDraft('tp-1');
+        expect(await other('tp-2'), isNull, reason: 'sem reserva, é presa');
+
+        await reserve('tp-1');
+
+        expect((await other('tp-2'))?.id, draft.id);
+      });
+
+      test('vale também para a reavaliação (linha "Não recomendado")', () async {
+        await seedParticipant('tp-1',
+            consultant: null, status: 'NAO_RECOMENDADO');
+        final draft = await insertDraft('tp-1');
+        await reserve('tp-1');
+
+        expect((await other('tp-2'))?.id, draft.id);
+      });
+
+      test('reserva recusada, de outro dono ou de outro consultor não conta',
+          () async {
+        await seedParticipant('tp-1', consultant: null, status: 'PENDENTE');
+        await insertDraft('tp-1');
+
+        await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+        expect(await other('tp-2'), isNull, reason: 'recusada');
+
+        await db.delete(db.offlineAssignments).go();
+        await reserve('tp-1', owner: 'user-2');
+        expect(await other('tp-2'), isNull, reason: 'outro dono');
+
+        await db.delete(db.offlineAssignments).go();
+        await reserve('tp-1', consultant: 'c-2');
+        expect(await other('tp-2'), isNull, reason: 'outro consultor');
+      });
+
+      test('a reserva não segura a avaliação da sessão que já não está em andamento',
+          () async {
+        await seedParticipant('tp-1', consultant: null, status: 'PENDENTE');
+        await insertDraft('tp-1');
+        await reserve('tp-1');
+        await (db.update(db.sessions)..where((t) => t.id.equals('sess-1')))
+            .write(const SessionsCompanion(status: Value('CONCLUIDO')));
+
+        expect(await other('tp-2'), isNull);
+      });
+
+      test('watchInProgressChanges avisa quando a reserva muda', () async {
+        var changes = 0;
+        final subscription =
+            repository.watchInProgressChanges().listen((_) => changes++);
+        addTearDown(subscription.cancel);
+        await pumpEventQueue();
+
+        await reserve('tp-1');
+        await pumpEventQueue();
+
+        expect(changes, greaterThan(0));
+      });
+    });
+
+    group('fila de envio', () {
+      test(
+          'loadQueue não devolve a avaliação de participante com reserva '
+          'pendente ou recusada do mesmo dono; watchQueue continua mostrando',
+          () async {
+        final free = await confirmedDraft('tp-1');
+        final held = await confirmedDraft('tp-2');
+        final refused = await confirmedDraft('tp-3');
+        final others = await confirmedDraft('tp-4');
+        await reserve('tp-2');
+        await reserve('tp-3', status: OfflineAssignmentStatus.refused);
+        await reserve('tp-4', owner: 'user-2');
+
+        final queue = await repository.loadQueue('user-1');
+        final watched = await repository.watchQueue('user-1').first;
+
+        expect(queue.map((a) => a.id), unorderedEquals([free.id, others.id]));
+        expect(watched.map((a) => a.id),
+            unorderedEquals([free.id, held.id, refused.id, others.id]));
+      });
+
+      test(
+          'loadRefusedUnmarked: as confirmadas do dono com reserva recusada que '
+          'ainda não levam o motivo', () async {
+        final pending = await confirmedDraft('tp-1');
+        final marked = await confirmedDraft('tp-2');
+        final failed = await confirmedDraft('tp-3');
+        final draft = await insertDraft('tp-4');
+        final theirs = await confirmedDraft('tp-5');
+        for (final id in ['tp-1', 'tp-2', 'tp-3', 'tp-4']) {
+          await reserve(id, status: OfflineAssignmentStatus.refused);
+        }
+        await reserve('tp-5', owner: 'user-2', status: OfflineAssignmentStatus.refused);
+        await repository.saveSendResults({marked.id: 'motivo'}, at: DateTime(2026, 12, 1, 9));
+        await repository.saveSendResults({failed.id: 'sem conexão'}, at: DateTime(2026, 12, 1, 9));
+
+        final found = await repository.loadRefusedUnmarked('user-1', reason: 'motivo');
+
+        expect(found.map((a) => a.id), unorderedEquals([pending.id, failed.id]));
+        expect(found.map((a) => a.id), isNot(contains(draft.id)));
+        expect(found.map((a) => a.id), isNot(contains(theirs.id)));
+      });
+    });
+  });
 }
