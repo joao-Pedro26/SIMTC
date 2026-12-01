@@ -420,6 +420,37 @@ export class PracticalAssessmentsService {
     const reportPath = assessment.reportPdfUrl?.split('/reports/')[1];
 
     const result = await this.prisma.$transaction(async (tx) => {
+      // Trava a linha do participante até o commit, só se ele continua sem
+      // reavaliação e o treinamento em andamento: sem isto, uma reserva de
+      // reavaliação (ou a conclusão do treinamento) que chegasse entre a leitura
+      // e a gravação seria desfeita pelo `applyScore`.
+      const locked = await tx.trainingParticipant.updateMany({
+        where: {
+          id: participant.id,
+          status: { not: 'EM_AVALIACAO' },
+          training: { status: 'EM_ANDAMENTO' },
+        },
+        data: { assignedConsultantId: null },
+      });
+      if (locked.count === 0) {
+        const now = await tx.trainingParticipant.findUnique({
+          where: { id: participant.id },
+          select: { status: true, training: { select: { status: true } } },
+        });
+        if (now?.training.status !== 'EM_ANDAMENTO') {
+          throw new AssessmentEditRefusedException(
+            HttpStatus.CONFLICT,
+            EDIT_REFUSAL_SESSION_CLOSED,
+            'Este treinamento não está em andamento: a avaliação não pode mais ser corrigida.',
+          );
+        }
+        throw new AssessmentEditRefusedException(
+          HttpStatus.CONFLICT,
+          EDIT_REFUSAL_IN_REASSESSMENT,
+          'Este participante está em reavaliação.',
+        );
+      }
+
       // Gravação condicional: se outro envio mudou a revisão entre a leitura e
       // aqui, não sobrescreve.
       const claimed = await tx.practicalAssessment.updateMany({

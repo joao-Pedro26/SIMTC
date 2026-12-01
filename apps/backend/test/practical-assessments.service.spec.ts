@@ -1360,6 +1360,8 @@ describe('PracticalAssessmentsService.editAssessment (edição de avaliação co
       assessmentCategory: { findMany: jest.fn().mockResolvedValue([{ id: 'cv', _count: { infractions: 2 } }]) },
       trainingParticipant: {
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn().mockResolvedValue({ status: 'APROVADO', training: { status: 'EM_ANDAMENTO' } }),
         findUniqueOrThrow: jest.fn().mockResolvedValue({ training: { courseId: 'course-1' } }),
       },
       certificate: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -1540,6 +1542,33 @@ describe('PracticalAssessmentsService.editAssessment (edição de avaliação co
     const error = await refusal(asOwner(service));
     expect(error.getResponse()).toMatchObject({ code: 'REVISION_CONFLICT' });
     expect(tx.assessmentItem.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('trava a linha do participante antes de gravar: reserva de reavaliação que chegou no meio vira IN_REASSESSMENT', async () => {
+    const { service, tx } = build();
+    tx.trainingParticipant.updateMany.mockResolvedValue({ count: 0 });
+    tx.trainingParticipant.findUnique.mockResolvedValue({ status: 'EM_AVALIACAO', training: { status: 'EM_ANDAMENTO' } });
+
+    const error = await refusal(asOwner(service));
+
+    expect(error.getResponse()).toMatchObject({ code: 'IN_REASSESSMENT' });
+    expect(tx.trainingParticipant.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'tp-1', status: { not: 'EM_AVALIACAO' }, training: { status: 'EM_ANDAMENTO' } }),
+      }),
+    );
+    expect(tx.practicalAssessment.updateMany).not.toHaveBeenCalled();
+    expect(tx.assessmentItem.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('treinamento concluído no meio do caminho vira SESSION_CLOSED', async () => {
+    const { service, tx } = build();
+    tx.trainingParticipant.updateMany.mockResolvedValue({ count: 0 });
+    tx.trainingParticipant.findUnique.mockResolvedValue({ status: 'APROVADO', training: { status: 'CONCLUIDO' } });
+
+    const error = await refusal(asOwner(service));
+
+    expect(error.getResponse()).toMatchObject({ code: 'SESSION_CLOSED' });
   });
 
   it('apaga o certificado e zera o relatório gerado, na mesma transação', async () => {
