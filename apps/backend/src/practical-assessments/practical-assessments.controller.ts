@@ -6,6 +6,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtPayload, SyncPracticalAssessmentDto, UserRole } from '@simtc/shared-types';
 import { PracticalAssessmentsService } from './practical-assessments.service';
+import { AssignOfflineDto } from './dto/assign-offline.dto';
 import { AssignParticipantsDto } from './dto/assign-participants.dto';
 import { UpdateAssessmentTimesDto } from './dto/update-assessment-times.dto';
 
@@ -21,6 +22,17 @@ export class PracticalAssessmentsController {
   assign(@Body() dto: AssignParticipantsDto, @CurrentUser() user: JwtPayload) {
     // Passa consultantId do JWT (se existir) + userId como fallback para admins
     return this.service.assignParticipants(dto, user.consultantId, user.sub);
+  }
+
+  // Endpoint próprio, e não um campo novo no `assign`: o `ValidationPipe`
+  // recusa campo desconhecido, e o `assign` continua igual para o web e para
+  // o app já instalado (01/12/2026).
+  @Post('assign-offline')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.CONSULTANT)
+  @ApiOperation({ summary: 'Confirma atribuições feitas pelo app sem internet (lote, resposta item a item)' })
+  assignOffline(@Body() dto: AssignOfflineDto, @CurrentUser() user: JwtPayload) {
+    return this.service.assignOffline(dto, user.consultantId, user.sub);
   }
 
   @Post('unassign')

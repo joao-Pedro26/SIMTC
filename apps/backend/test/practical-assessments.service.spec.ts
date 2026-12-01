@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { AssignOfflineDto } from 'src/practical-assessments/dto/assign-offline.dto';
 import { UpdateAssessmentTimesDto } from 'src/practical-assessments/dto/update-assessment-times.dto';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
@@ -243,6 +244,212 @@ describe('PracticalAssessmentsService', () => {
           expect.objectContaining({ where: { id: { in: ['tp-1'] } } }),
         );
       });
+    });
+  });
+
+  // ─── assignOffline ───────────────────────────────────────────────────────
+
+  describe('assignOffline (atribuição offline, 01/12/2026)', () => {
+    const ME = 'consultant-1';
+    const SEEN = '2026-11-20T13:05:00.123Z';
+
+    /** Um participante livre, sem avaliação, na sessão em andamento. */
+    const participant = (overrides: Record<string, unknown> = {}) => ({
+      status: 'PENDENTE',
+      assignedConsultantId: null,
+      participationType: 'TEORICA_E_PRATICA',
+      training: { status: 'EM_ANDAMENTO' },
+      assessment: null,
+      ...overrides,
+    });
+
+    /** Já avaliado e não recomendado, com a avaliação que o aparelho viu. */
+    const notRecommended = (overrides: Record<string, unknown> = {}) =>
+      participant({
+        status: 'NAO_RECOMENDADO',
+        assessment: { startTime: new Date(SEEN) },
+        ...overrides,
+      });
+
+    const tx = { trainingParticipant: { findUnique: jest.fn(), updateMany: jest.fn() } };
+
+    beforeEach(() => {
+      tx.trainingParticipant.findUnique.mockReset();
+      tx.trainingParticipant.updateMany.mockReset().mockResolvedValue({ count: 1 });
+      mockPrisma.$transaction.mockImplementation((fn: (t: unknown) => unknown) => fn(tx));
+    });
+
+    const claim = (knownAssessmentStartTime?: string | null, participantId = 'tp-1') =>
+      service.assignOffline({ claims: [{ participantId, knownAssessmentStartTime }] }, ME);
+
+    const expectRefused = async (
+      pending: ReturnType<typeof claim>,
+      code: string,
+      error: string,
+    ) => {
+      expect(await pending).toEqual([{ participantId: 'tp-1', status: 'rejected', code, error }]);
+    };
+
+    const TAKEN = 'Outro consultor ficou com este participante antes de a sua atribuição chegar.';
+    const ASSESSED =
+      'Este participante foi avaliado por outro consultor enquanto você estava sem internet.';
+
+    it('participante que não existe: NOT_FOUND, sem gravar', async () => {
+      tx.trainingParticipant.findUnique.mockResolvedValue(null);
+      await expectRefused(claim(null), 'NOT_FOUND', 'Participante não encontrado.');
+      expect(tx.trainingParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('já em avaliação comigo (reenvio): aceita sem gravar, mesmo numa sessão cancelada', async () => {
+      tx.trainingParticipant.findUnique.mockResolvedValue(
+        participant({
+          status: 'EM_AVALIACAO',
+          assignedConsultantId: ME,
+          training: { status: 'CANCELADO' },
+        }),
+      );
+      expect(await claim(null)).toEqual([{ participantId: 'tp-1', status: 'fulfilled' }]);
+      expect(tx.trainingParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('"Somente teórica": NOT_ASSESSABLE, sem gravar', async () => {
+      tx.trainingParticipant.findUnique.mockResolvedValue(
+        participant({ participationType: 'SOMENTE_TEORICA' }),
+      );
+      await expectRefused(
+        claim(null),
+        'NOT_ASSESSABLE',
+        'Este participante não tem avaliação prática.',
+      );
+      expect(tx.trainingParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([['PLANEJADO'], ['CANCELADO']])(
+      'sessão %s: SESSION_CLOSED, sem gravar',
+      async (status) => {
+        tx.trainingParticipant.findUnique.mockResolvedValue(participant({ training: { status } }));
+        await expectRefused(
+          claim(null),
+          'SESSION_CLOSED',
+          'Este treinamento não aceita mais avaliações.',
+        );
+        expect(tx.trainingParticipant.updateMany).not.toHaveBeenCalled();
+      },
+    );
+
+    it('sessão CONCLUIDO: aceita (o ADMIN concluiu antes de a reserva chegar)', async () => {
+      tx.trainingParticipant.findUnique.mockResolvedValue(
+        participant({ training: { status: 'CONCLUIDO' } }),
+      );
+      expect(await claim(null)).toEqual([{ participantId: 'tp-1', status: 'fulfilled' }]);
+      expect(tx.trainingParticipant.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('em avaliação com outro consultor: TAKEN, sem gravar', async () => {
+      tx.trainingParticipant.findUnique.mockResolvedValue(
+        participant({ status: 'EM_AVALIACAO', assignedConsultantId: 'outro' }),
+      );
+      await expectRefused(claim(null), 'TAKEN', TAKEN);
+      expect(tx.trainingParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('aprovado: ALREADY_ASSESSED, mesmo com a avaliação vista igual', async () => {
+      tx.trainingParticipant.findUnique.mockResolvedValue(notRecommended({ status: 'APROVADO' }));
+      await expectRefused(claim(SEEN), 'ALREADY_ASSESSED', ASSESSED);
+      expect(tx.trainingParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, unknown, string | null | undefined]>([
+      ['1 ms diferente', notRecommended(), '2026-11-20T13:05:00.124Z'],
+      ['o aparelho não viu avaliação (null) e existe uma', notRecommended(), null],
+      ['o aparelho não viu avaliação (ausente) e existe uma', notRecommended(), undefined],
+      ['o aparelho viu uma avaliação e não existe mais', participant(), SEEN],
+    ])('avaliação diferente da vista (%s): ALREADY_ASSESSED, sem gravar', async (_n, row, known) => {
+      tx.trainingParticipant.findUnique.mockResolvedValue(row);
+      await expectRefused(claim(known), 'ALREADY_ASSESSED', ASSESSED);
+      expect(tx.trainingParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([[null], [undefined]])(
+      'pendente sem avaliação (known %p): grava com a condição de continuar sem avaliação',
+      async (known) => {
+        tx.trainingParticipant.findUnique.mockResolvedValue(participant());
+
+        expect(await claim(known)).toEqual([{ participantId: 'tp-1', status: 'fulfilled' }]);
+        expect(tx.trainingParticipant.updateMany).toHaveBeenCalledWith({
+          where: {
+            id: 'tp-1',
+            status: 'PENDENTE',
+            assignedConsultantId: null,
+            assessment: { is: null },
+          },
+          data: { status: 'EM_AVALIACAO', assignedConsultantId: ME },
+        });
+      },
+    );
+
+    it.each([[SEEN], ['2026-11-20T10:05:00.123-03:00']])(
+      'reavaliação com a avaliação vista igual (%s): grava com a condição de ser a mesma',
+      async (known) => {
+        tx.trainingParticipant.findUnique.mockResolvedValue(notRecommended());
+
+        expect(await claim(known)).toEqual([{ participantId: 'tp-1', status: 'fulfilled' }]);
+        expect(tx.trainingParticipant.updateMany).toHaveBeenCalledWith({
+          where: {
+            id: 'tp-1',
+            status: 'NAO_RECOMENDADO',
+            assignedConsultantId: null,
+            assessment: { is: { startTime: new Date(SEEN) } },
+          },
+          data: { status: 'EM_AVALIACAO', assignedConsultantId: ME },
+        });
+      },
+    );
+
+    it('perdeu a corrida na gravação (count 0): TAKEN', async () => {
+      tx.trainingParticipant.findUnique.mockResolvedValue(participant());
+      tx.trainingParticipant.updateMany.mockResolvedValue({ count: 0 });
+      await expectRefused(claim(null), 'TAKEN', TAKEN);
+    });
+
+    it('lote misto: um resultado por item, na ordem do pedido; id repetido conta uma vez', async () => {
+      const rows: Record<string, unknown> = {
+        'tp-1': participant(),
+        'tp-2': participant({ status: 'EM_AVALIACAO', assignedConsultantId: 'outro' }),
+      };
+      tx.trainingParticipant.findUnique.mockImplementation(({ where }) =>
+        Promise.resolve(rows[where.id] ?? null),
+      );
+      mockPrisma.$transaction.mockClear();
+
+      const results = await service.assignOffline(
+        {
+          claims: [
+            { participantId: 'tp-2' },
+            { participantId: 'tp-1', knownAssessmentStartTime: null },
+            { participantId: 'tp-1', knownAssessmentStartTime: SEEN },
+            { participantId: 'tp-3' },
+          ],
+        },
+        ME,
+      );
+
+      expect(results.map((r) => [r.participantId, r.status, r.code])).toEqual([
+        ['tp-2', 'rejected', 'TAKEN'],
+        ['tp-1', 'fulfilled', undefined],
+        ['tp-3', 'rejected', 'NOT_FOUND'],
+      ]);
+      expect(tx.trainingParticipant.updateMany).toHaveBeenCalledTimes(1);
+      // Cada item na própria transação: a recusa de um não desfaz o outro.
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(3);
+    });
+
+    it('usuário sem perfil de consultor: recusa o pedido inteiro', async () => {
+      const prisma = { user: { findUnique: jest.fn().mockResolvedValue({ consultantId: null }) } };
+      const semPerfil = new PracticalAssessmentsService(prisma as unknown as PrismaService);
+      await expect(
+        semPerfil.assignOffline({ claims: [{ participantId: 'tp-1' }] }, undefined, 'user-admin'),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
@@ -919,6 +1126,59 @@ describe('PracticalAssessmentsController.updateTimes', () => {
     const handler = PracticalAssessmentsController.prototype.updateTimes;
     expect(reflector.get<UserRole[]>(ROLES_KEY, handler)).toEqual([UserRole.ADMIN]);
     expect(reflector.get(GUARDS_METADATA, handler)).toEqual([RolesGuard]);
+  });
+});
+
+describe('AssignOfflineDto', () => {
+  // As opções do `ValidationPipe` do `main.ts`.
+  const check = (body: object) =>
+    validate(plainToInstance(AssignOfflineDto, body), {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+
+  it.each([
+    [{ participantId: 'tp-1' }],
+    [{ participantId: 'tp-1', knownAssessmentStartTime: null }],
+    [{ participantId: 'tp-1', knownAssessmentStartTime: '2026-11-20T13:05:00.000Z' }],
+  ])('aceita %p', async (item) => {
+    expect(await check({ claims: [item] })).toHaveLength(0);
+  });
+
+  it.each<[string, object[]]>([
+    ['lista vazia', []],
+    ['mais de 200 itens', Array.from({ length: 201 }, (_, i) => ({ participantId: `tp-${i}` }))],
+    ['sem participantId', [{}]],
+    ['participantId que não é texto', [{ participantId: 1 }]],
+    ['data que não é ISO', [{ participantId: 'tp-1', knownAssessmentStartTime: 'ontem' }]],
+    ['campo desconhecido no item', [{ participantId: 'tp-1', consultantId: 'outro' }]],
+  ])('recusa %s', async (_name, claims) => {
+    const errors = await check({ claims });
+    expect(errors.map((e) => e.property)).toEqual(['claims']);
+  });
+});
+
+describe('PracticalAssessmentsController.assignOffline', () => {
+  it('exige ADMIN ou CONSULTANT, pelo RolesGuard', () => {
+    const reflector = new Reflector();
+    const handler = PracticalAssessmentsController.prototype.assignOffline;
+    expect(reflector.get<UserRole[]>(ROLES_KEY, handler)).toEqual([
+      UserRole.ADMIN,
+      UserRole.CONSULTANT,
+    ]);
+    expect(reflector.get(GUARDS_METADATA, handler)).toEqual([RolesGuard]);
+  });
+
+  it('o consultor vem do token', () => {
+    const service = { assignOffline: jest.fn().mockReturnValue('ok') };
+    const controller = new PracticalAssessmentsController(
+      service as unknown as PracticalAssessmentsService,
+    );
+    const dto = { claims: [{ participantId: 'tp-1' }] };
+    const user = { sub: 'user-1', role: 'CONSULTANT', consultantId: 'c-1' } as JwtPayload;
+
+    expect(controller.assignOffline(dto, user)).toBe('ok');
+    expect(service.assignOffline).toHaveBeenCalledWith(dto, 'c-1', 'user-1');
   });
 });
 

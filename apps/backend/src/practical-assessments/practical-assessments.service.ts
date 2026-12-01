@@ -2,11 +2,20 @@ import { Injectable, BadRequestException, ConflictException, NotFoundException }
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ASSESSMENT_OBSERVATION_MAX_LENGTH, SyncPracticalAssessmentDto } from '@simtc/shared-types';
+import { AssignOfflineDto, OfflineClaimDto } from './dto/assign-offline.dto';
 import { AssignParticipantsDto } from './dto/assign-participants.dto';
 import { UpdateAssessmentTimesDto } from './dto/update-assessment-times.dto';
 import { calculateCategoryScore, calculateOverallScore, getApprovalStatus } from '@simtc/shared-types';
 import { statusAfterRelease } from '../participants/participant-release.util';
-import { SYNC_REFUSAL_NOT_ASSIGNED, SyncRefusedException } from './sync-refused.exception';
+import {
+  ASSIGN_REFUSAL_ALREADY_ASSESSED,
+  ASSIGN_REFUSAL_NOT_ASSESSABLE,
+  ASSIGN_REFUSAL_NOT_FOUND,
+  ASSIGN_REFUSAL_SESSION_CLOSED,
+  ASSIGN_REFUSAL_TAKEN,
+  SYNC_REFUSAL_NOT_ASSIGNED,
+  SyncRefusedException,
+} from './sync-refused.exception';
 import { findCourseCategories } from '../assessment-categories/course-categories.util';
 
 /**
@@ -28,6 +37,25 @@ export function normalizeObservation(raw: unknown): string | null {
   if (text === '') return null;
   return text.slice(0, ASSESSMENT_OBSERVATION_MAX_LENGTH);
 }
+
+/** Resultado de uma reserva offline, no mesmo formato item a item do `sync`. */
+export interface OfflineClaimResult {
+  participantId: string;
+  status: 'fulfilled' | 'rejected';
+  error?: string;
+  code?: string;
+}
+
+/** O texto de cada recusa de uma reserva offline. */
+const ASSIGN_REFUSAL_MESSAGES = {
+  [ASSIGN_REFUSAL_TAKEN]:
+    'Outro consultor ficou com este participante antes de a sua atribuição chegar.',
+  [ASSIGN_REFUSAL_ALREADY_ASSESSED]:
+    'Este participante foi avaliado por outro consultor enquanto você estava sem internet.',
+  [ASSIGN_REFUSAL_SESSION_CLOSED]: 'Este treinamento não aceita mais avaliações.',
+  [ASSIGN_REFUSAL_NOT_ASSESSABLE]: 'Este participante não tem avaliação prática.',
+  [ASSIGN_REFUSAL_NOT_FOUND]: 'Participante não encontrado.',
+} as const;
 
 @Injectable()
 export class PracticalAssessmentsService {
@@ -357,6 +385,102 @@ export class PracticalAssessmentsService {
     });
 
     return { assigned: ids.length };
+  }
+
+  /**
+   * Confirma as reservas que o app fez sem internet (01/12/2026). Cada item é
+   * aceito só se o participante continua livre e com a mesma avaliação que o
+   * aparelho viu; senão é recusado com um código, e o consultor é avisado. A
+   * recusa de um item não afeta os outros.
+   */
+  async assignOffline(
+    dto: AssignOfflineDto,
+    consultantIdFromJwt?: string,
+    userId?: string,
+  ): Promise<OfflineClaimResult[]> {
+    const consultantId = await this.resolveConsultantId(consultantIdFromJwt, userId);
+
+    // Em sequência, e não em paralelo como o `sync`: são poucos itens.
+    const results = new Map<string, OfflineClaimResult>();
+    for (const claim of dto.claims) {
+      // Ids repetidos no pedido contam uma vez só: vale o primeiro.
+      if (results.has(claim.participantId)) continue;
+      results.set(claim.participantId, await this.claimOne(claim, consultantId));
+    }
+    return [...results.values()];
+  }
+
+  /** Uma reserva offline. A recusa é um resultado, e não uma exceção. */
+  private claimOne(claim: OfflineClaimDto, consultantId: string): Promise<OfflineClaimResult> {
+    const { participantId } = claim;
+    const accepted: OfflineClaimResult = { participantId, status: 'fulfilled' };
+    const refused = (code: keyof typeof ASSIGN_REFUSAL_MESSAGES): OfflineClaimResult => ({
+      participantId,
+      status: 'rejected',
+      error: ASSIGN_REFUSAL_MESSAGES[code],
+      code,
+    });
+
+    return this.prisma.$transaction(async (tx) => {
+      const participant = await tx.trainingParticipant.findUnique({
+        where: { id: participantId },
+        select: {
+          status: true,
+          assignedConsultantId: true,
+          participationType: true,
+          training: { select: { status: true } },
+          assessment: { select: { startTime: true } },
+        },
+      });
+      if (!participant) return refused(ASSIGN_REFUSAL_NOT_FOUND);
+
+      // Reenvio: a reserva já foi aceita e a resposta se perdeu, ou o pedido
+      // online deu timeout no aparelho mas chegou aqui. Não há o que gravar.
+      if (
+        participant.status === 'EM_AVALIACAO' &&
+        participant.assignedConsultantId === consultantId
+      ) {
+        return accepted;
+      }
+
+      if (participant.participationType === 'SOMENTE_TEORICA') {
+        return refused(ASSIGN_REFUSAL_NOT_ASSESSABLE);
+      }
+
+      // Sessão concluída é aceita, pelo mesmo motivo do `syncOne`: o ADMIN
+      // concluir no fim do dia não pode derrubar uma avaliação de campo.
+      const trainingStatus = participant.training.status;
+      if (trainingStatus !== 'EM_ANDAMENTO' && trainingStatus !== 'CONCLUIDO') {
+        return refused(ASSIGN_REFUSAL_SESSION_CLOSED);
+      }
+
+      if (participant.status === 'EM_AVALIACAO') return refused(ASSIGN_REFUSAL_TAKEN);
+      if (participant.status === 'APROVADO') return refused(ASSIGN_REFUSAL_ALREADY_ASSESSED);
+
+      // A avaliação de agora tem de ser a que o aparelho viu: senão outro
+      // consultor avaliou (ou reavaliou, mesmo que de novo "Não Recomendado")
+      // no meio do caminho, e a dele não pode ser sobrescrita.
+      const current = participant.assessment?.startTime ?? null;
+      const known = claim.knownAssessmentStartTime
+        ? new Date(claim.knownAssessmentStartTime)
+        : null;
+      if (current?.getTime() !== known?.getTime()) {
+        return refused(ASSIGN_REFUSAL_ALREADY_ASSESSED);
+      }
+
+      // A gravação confere de novo tudo o que foi lido: entre a leitura e
+      // aqui, outro aparelho pode ter atribuído ou avaliado (Fase 8D-1).
+      const { count } = await tx.trainingParticipant.updateMany({
+        where: {
+          id: participantId,
+          status: participant.status,
+          assignedConsultantId: participant.assignedConsultantId,
+          assessment: { is: current ? { startTime: current } : null },
+        },
+        data: { status: 'EM_AVALIACAO', assignedConsultantId: consultantId },
+      });
+      return count === 1 ? accepted : refused(ASSIGN_REFUSAL_TAKEN);
+    }, SYNC_TRANSACTION_OPTIONS);
   }
 
   /**
