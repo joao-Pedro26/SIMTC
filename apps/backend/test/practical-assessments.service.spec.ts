@@ -700,13 +700,62 @@ describe('PracticalAssessmentsService', () => {
 
     it('sincroniza uma avaliação nova com sucesso', async () => {
       mockPrisma.practicalAssessment.findUnique.mockResolvedValue(null);
-      mockPrisma.practicalAssessment.create.mockResolvedValue({ id: 'assess-1', items: [] });
+      mockPrisma.practicalAssessment.create.mockResolvedValue({ id: 'assess-1', revision: 0, items: [] });
 
       const result = await service.syncFromMobile([dto], 'consultant-1');
 
       expect(result).toEqual([
-        { trainingParticipantId: 'tp-1', status: 'fulfilled' },
+        { trainingParticipantId: 'tp-1', status: 'fulfilled', assessmentId: 'assess-1', revision: 0 },
       ]);
+    });
+
+    describe('revision da avaliação (edição de avaliação concluída, 01/12/2026)', () => {
+      it('a reavaliação sobe a revision em 1 e devolve a nova', async () => {
+        mockPrisma.practicalAssessment.findUnique.mockResolvedValue({ id: 'assess-1', revision: 2 });
+        mockPrisma.assessmentItem.deleteMany.mockResolvedValue({ count: 2 });
+        mockPrisma.practicalAssessment.update.mockResolvedValue({ id: 'assess-1', revision: 3, items: [] });
+
+        const result = await service.syncFromMobile([dto], 'consultant-1');
+
+        const reevaluation = mockPrisma.practicalAssessment.update.mock.calls[0][0];
+        expect(reevaluation.data.revision).toEqual({ increment: 1 });
+        expect(result[0]).toMatchObject({ assessmentId: 'assess-1', revision: 3 });
+      });
+
+      it('o reenvio já aceito devolve o assessmentId e a revision atuais, sem gravar', async () => {
+        mockPrisma.trainingParticipant.findUnique.mockResolvedValue({
+          status: 'APROVADO',
+          assignedConsultantId: null,
+        });
+        mockPrisma.practicalAssessment.findUnique.mockResolvedValue({
+          id: 'assess-1',
+          consultantId: 'consultant-1',
+          startTime: new Date(dto.startTime),
+          revision: 4,
+        });
+
+        const result = await service.syncFromMobile([dto], 'consultant-1');
+
+        expect(result).toEqual([
+          { trainingParticipantId: 'tp-1', status: 'fulfilled', assessmentId: 'assess-1', revision: 4 },
+        ]);
+        expect(mockPrisma.practicalAssessment.update).not.toHaveBeenCalled();
+        expect(mockPrisma.practicalAssessment.create).not.toHaveBeenCalled();
+      });
+
+      it('o item recusado continua sem assessmentId nem revision', async () => {
+        mockPrisma.trainingParticipant.findUnique.mockResolvedValue({
+          status: 'EM_AVALIACAO',
+          assignedConsultantId: 'outro-consultor',
+        });
+        mockPrisma.practicalAssessment.findUnique.mockResolvedValue(null);
+
+        const result = await service.syncFromMobile([dto], 'consultant-1');
+
+        expect(result[0]).toMatchObject({ status: 'rejected' });
+        expect(result[0]).not.toHaveProperty('assessmentId');
+        expect(result[0]).not.toHaveProperty('revision');
+      });
     });
 
     it('sincroniza também na reavaliação (registro existente)', async () => {
@@ -894,7 +943,7 @@ describe('PracticalAssessmentsService', () => {
 
       const result = await service.syncFromMobile([dto], 'consultant-1');
 
-      expect(result).toEqual([{ trainingParticipantId: 'tp-1', status: 'fulfilled' }]);
+      expect(result).toEqual([{ trainingParticipantId: 'tp-1', status: 'fulfilled', assessmentId: 'assess-1' }]);
     });
 
     it('devolve o erro para item rejeitado', async () => {
@@ -969,7 +1018,7 @@ describe('PracticalAssessmentsService', () => {
 
         const result = await service.syncFromMobile([dto], 'consultant-1');
 
-        expect(result).toEqual([{ trainingParticipantId: 'tp-1', status: 'fulfilled' }]);
+        expect(result).toEqual([{ trainingParticipantId: 'tp-1', status: 'fulfilled', assessmentId: 'assess-1' }]);
         expect(mockPrisma.practicalAssessment.update).not.toHaveBeenCalled();
         expect(mockPrisma.assessmentItem.deleteMany).not.toHaveBeenCalled();
         expect(mockPrisma.$transaction).not.toHaveBeenCalled();
@@ -1033,7 +1082,7 @@ describe('PracticalAssessmentsService', () => {
       const result = await service.syncFromMobile([dto, outro], 'consultant-1');
 
       expect(result).toEqual([
-        { trainingParticipantId: 'tp-1', status: 'fulfilled' },
+        { trainingParticipantId: 'tp-1', status: 'fulfilled', assessmentId: 'assess-1' },
         expect.objectContaining({
           trainingParticipantId: 'tp-2',
           status: 'rejected',
@@ -1123,6 +1172,17 @@ describe('PracticalAssessmentsService.updateTimes (correção de data e horário
       },
       select: { id: true, date: true, startTime: true, endTime: true },
     });
+  });
+
+  it('não toca na revision: corrigir horário não recusa a edição das faltas', async () => {
+    const { prisma, service } = build();
+
+    await service.updateTimes('pa-1', {
+      date: '2026-11-20',
+      startTime: '2026-11-20T11:30:00.000Z',
+    });
+
+    expect(prisma.practicalAssessment.update.mock.calls[0][0].data).not.toHaveProperty('revision');
   });
 
   it('sem hora de término, limpa o término', async () => {

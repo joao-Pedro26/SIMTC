@@ -269,6 +269,9 @@ model PracticalAssessment {
   reportPdfUrl          String?
   reportGeneratedAt     DateTime?
   createdAt             DateTime  @default(now())
+  // Sobe quando as FALTAS mudam (reavaliação ou edição); corrigir horário não
+  // mexe. É a "versão que o aparelho viu" na edição de avaliação concluída.
+  revision              Int       @default(0)
 
   trainingParticipant TrainingParticipant @relation(fields: [trainingParticipantId], references: [id])
   consultant          Consultant?         @relation(fields: [consultantId], references: [id])

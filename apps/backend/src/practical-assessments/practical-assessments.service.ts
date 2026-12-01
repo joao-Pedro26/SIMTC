@@ -98,6 +98,11 @@ export class PracticalAssessmentsService {
     return results.map((r, i) => ({
       trainingParticipantId: dtos[i].trainingParticipantId,
       status: r.status,
+      // O app guarda os dois para poder corrigir a avaliação depois (edição de
+      // avaliação concluída). Só o item aceito leva.
+      ...(r.status === 'fulfilled'
+        ? { assessmentId: r.value.id, revision: r.value.revision }
+        : {}),
       error: r.status === 'rejected' ? (r.reason as Error).message : undefined,
       // Só a recusa que o app mobile trata à parte leva código.
       code:
@@ -168,6 +173,7 @@ export class PracticalAssessmentsService {
             startTime: new Date(dto.startTime),
             endTime: dto.endTime ? new Date(dto.endTime) : null,
             synced: true,
+            revision: { increment: 1 },
             score: null, // resetar até calcular abaixo
             items: {
               create: dto.items.map((item) => ({
