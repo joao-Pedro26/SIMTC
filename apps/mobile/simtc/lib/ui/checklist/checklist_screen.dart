@@ -454,7 +454,10 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
       message: 'As marcações e a hora de início $whose serão apagadas.$stays',
       confirmLabel: 'Descartar',
     );
-    if (confirmed && mounted) await _viewModel.discard();
+    if (!confirmed || !mounted) return;
+    await _viewModel.discard();
+    // A avaliação nova começa com tudo recolhido.
+    if (mounted) setState(_collapseAll);
   }
 
   Widget _buildTimerRow() {

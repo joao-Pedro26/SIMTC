@@ -703,6 +703,45 @@ void main() {
   });
 
   testWidgets(
+      'voltar da conferência para a categoria que já estava aberta recolhe as '
+      'caixas na tela', (tester) async {
+    await pumpOverOrigin(tester);
+    await tapAndSettle(tester, find.text('PM'));
+    await tapAndSettle(tester, commentBox);
+    expect(commentLines(tester), isNull);
+
+    await tapAndSettle(tester, find.text('Finalizar avaliação'));
+    await tapAndSettle(tester, find.byKey(const ValueKey('summary-category-cat-1')));
+
+    expect(find.byType(SummaryScreen), findsNothing);
+    expect(commentLines(tester), 1);
+  });
+
+  testWidgets(
+      'descartar a avaliação limpa o que estava aberto: a observação nova vem '
+      'recolhida', (tester) async {
+    await pumpScreen(tester);
+    await tapAndSettle(tester, find.text('PM'));
+    await tapAndSettle(tester, find.text('Adicionar observação'));
+    await tester.enterText(find.byKey(const Key('observation-field')), 'Antiga');
+    await tapAndSettle(tester, find.text('Salvar'));
+    await tapAndSettle(tester, find.byKey(const ValueKey('observation-inf-1')));
+    expect(find.text('Observação do instrutor'), findsOneWidget);
+
+    await tapAndSettle(tester, find.byKey(const Key('checklist-menu')));
+    await tapAndSettle(tester, find.text('Descartar avaliação'));
+    await tapAndSettle(tester, find.widgetWithText(FilledButton, 'Descartar'));
+    await tapAndSettle(tester, find.text('Iniciar avaliação'));
+
+    await tapAndSettle(tester, find.text('PM'));
+    await tapAndSettle(tester, find.text('Adicionar observação'));
+    await tester.enterText(find.byKey(const Key('observation-field')), 'Nova');
+    await tapAndSettle(tester, find.text('Salvar'));
+
+    expect(find.text('Observação: Nova'), findsOneWidget);
+  });
+
+  testWidgets(
       'menu ⋮ "Descartar avaliação" pede confirmação: "Cancelar" não muda '
       'nada, "Descartar" volta a "não iniciada"', (tester) async {
     await pumpScreen(tester);
