@@ -1223,7 +1223,7 @@ void main() {
       await pumpEventQueue();
       expect(emissions.last.single.offlinePending, isTrue);
 
-      final confirmed = await repository.confirmOfflineAssignment('tp-1');
+      final confirmed = await repository.confirmOfflineAssignment('tp-1', ownerUserId: 'u-1');
       await pumpEventQueue();
       await sub.cancel();
 
@@ -1246,11 +1246,11 @@ void main() {
         'existe mais como pendente', () async {
       await seed();
 
-      expect(await repository.confirmOfflineAssignment('tp-1'), isFalse);
+      expect(await repository.confirmOfflineAssignment('tp-1', ownerUserId: 'u-1'), isFalse);
       expect((await db.select(db.participants).getSingle()).status, 'PENDENTE');
 
       await seedReservation(status: OfflineAssignmentStatus.refused);
-      expect(await repository.confirmOfflineAssignment('tp-1'), isFalse);
+      expect(await repository.confirmOfflineAssignment('tp-1', ownerUserId: 'u-1'), isFalse);
       expect((await db.select(db.participants).getSingle()).status, 'PENDENTE');
       expect((await reservations()).single.status,
           OfflineAssignmentStatus.refused);
@@ -1277,7 +1277,7 @@ void main() {
       // O participante saiu do cache (o GET abaixo é de antes da confirmação).
       await (db.delete(db.participants)..where((t) => t.id.equals('tp-1')))
           .go();
-      expect(await repository.confirmOfflineAssignment('tp-1'), isTrue);
+      expect(await repository.confirmOfflineAssignment('tp-1', ownerUserId: 'u-1'), isTrue);
       reply.complete(ok(detailJson([participantJson('tp-1')])));
       final result = await syncing;
 
@@ -1304,7 +1304,7 @@ void main() {
 
       final syncing = repository.syncSession('sess-1');
       clock = DateTime(2026, 12, 1, 10, 1);
-      final confirming = repository.confirmOfflineAssignment('tp-1');
+      final confirming = repository.confirmOfflineAssignment('tp-1', ownerUserId: 'u-1');
       reply.complete(ok(detailJson([participantJson('tp-1')])));
       final result = await syncing;
       expect(await confirming, isTrue);
@@ -1322,7 +1322,7 @@ void main() {
       await seedReservation();
 
       final refused = await repository.refuseOfflineAssignment(
-        'tp-1',
+        'tp-1', ownerUserId: 'u-1',
         code: 'TAKEN',
         message: 'Outro consultor ficou com este participante.',
       );
@@ -1333,12 +1333,12 @@ void main() {
       expect(
           row.refusalMessage, 'Outro consultor ficou com este participante.');
 
-      final again = await repository.refuseOfflineAssignment('tp-1',
+      final again = await repository.refuseOfflineAssignment('tp-1', ownerUserId: 'u-1',
           code: 'OUTRO', message: 'x');
       expect(again, isFalse);
       expect((await reservations()).single.refusalCode, 'TAKEN');
       expect(
-        await repository.refuseOfflineAssignment('tp-9',
+        await repository.refuseOfflineAssignment('tp-9', ownerUserId: 'u-1',
             code: 'A', message: 'x'),
         isFalse,
       );
@@ -1351,7 +1351,7 @@ void main() {
       await repository.dismissRefusedAssignment('tp-1');
       expect(await reservations(), hasLength(1));
 
-      await repository.refuseOfflineAssignment('tp-1',
+      await repository.refuseOfflineAssignment('tp-1', ownerUserId: 'u-1',
           code: 'TAKEN', message: 'x');
       await repository.dismissRefusedAssignment('tp-1');
       expect(await reservations(), isEmpty);
@@ -1366,7 +1366,7 @@ void main() {
       expect(pending.single.participantId, 'tp-1');
       expect(await repository.loadPendingAssignments('u-2'), isEmpty);
 
-      await repository.refuseOfflineAssignment('tp-1',
+      await repository.refuseOfflineAssignment('tp-1', ownerUserId: 'u-1',
           code: 'TAKEN', message: 'x');
       expect(await repository.loadPendingAssignments('u-1'), isEmpty);
       final watched = await repository.watchOfflineAssignments('u-1').first;
@@ -1379,13 +1379,37 @@ void main() {
       await seedReservation();
       final at = DateTime(2026, 12, 1, 11);
 
-      await repository.recordAssignmentAttempt('tp-1', at);
+      await repository.recordAssignmentAttempt('tp-1', at, ownerUserId: 'u-1');
 
       final row = (await reservations()).single;
       expect(row.lastAttemptAt, at);
       expect(row.attemptCount, 3);
       // Participante sem reserva: não faz nada.
-      await repository.recordAssignmentAttempt('tp-9', at);
+      await repository.recordAssignmentAttempt('tp-9', at, ownerUserId: 'u-1');
+    });
+
+    test('confirm, refuse e registro de tentativa não tocam reserva de outro dono',
+        () async {
+      await seed();
+      await seedReservation(owner: 'u-2');
+
+      expect(
+          await repository.confirmOfflineAssignment('tp-1', ownerUserId: 'u-1'),
+          isFalse);
+      expect(
+        await repository.refuseOfflineAssignment('tp-1',
+            ownerUserId: 'u-1', code: 'TAKEN', message: 'x'),
+        isFalse,
+      );
+      await repository.recordAssignmentAttempt('tp-1', DateTime(2026, 12, 1, 11),
+          ownerUserId: 'u-1');
+
+      final row = (await reservations()).single;
+      expect(row.ownerUserId, 'u-2');
+      expect(row.status, OfflineAssignmentStatus.pending);
+      expect(row.lastAttemptAt, isNull);
+      expect(row.attemptCount, 2);
+      expect((await db.select(db.participants).getSingle()).status, 'PENDENTE');
     });
   });
 

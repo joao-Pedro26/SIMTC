@@ -501,11 +501,15 @@ class ParticipantRepository {
   ///
   /// Devolve `false`, sem gravar nada, se a reserva já não existe como
   /// `pending` (foi desatribuída localmente enquanto o envio estava no ar).
-  Future<bool> confirmOfflineAssignment(String participantId) {
+  Future<bool> confirmOfflineAssignment(
+    String participantId, {
+    required String ownerUserId,
+  }) {
     return _db.transaction(() async {
       final reservation = await (_db.select(_db.offlineAssignments)
             ..where((t) =>
                 t.participantId.equals(participantId) &
+                t.ownerUserId.equals(ownerUserId) &
                 t.status.equalsValue(OfflineAssignmentStatus.pending)))
           .getSingleOrNull();
       if (reservation == null) return false;
@@ -534,12 +538,14 @@ class ParticipantRepository {
   /// `false`, sem gravar nada, se ela já não existe como `pending`.
   Future<bool> refuseOfflineAssignment(
     String participantId, {
+    required String ownerUserId,
     required String code,
     required String message,
   }) async {
     final updated = await (_db.update(_db.offlineAssignments)
           ..where((t) =>
               t.participantId.equals(participantId) &
+              t.ownerUserId.equals(ownerUserId) &
               t.status.equalsValue(OfflineAssignmentStatus.pending)))
         .write(
       OfflineAssignmentsCompanion(
@@ -560,11 +566,18 @@ class ParticipantRepository {
         .go();
   }
 
-  /// Anota uma tentativa de envio da reserva (hora e contador).
-  Future<void> recordAssignmentAttempt(String participantId, DateTime at) {
+  /// Anota uma tentativa de envio da reserva de [ownerUserId] (hora e
+  /// contador). Reserva de outro dono não é tocada.
+  Future<void> recordAssignmentAttempt(
+    String participantId,
+    DateTime at, {
+    required String ownerUserId,
+  }) {
     return _db.transaction(() async {
       final row = await (_db.select(_db.offlineAssignments)
-            ..where((t) => t.participantId.equals(participantId)))
+            ..where((t) =>
+                t.participantId.equals(participantId) &
+                t.ownerUserId.equals(ownerUserId)))
           .getSingleOrNull();
       if (row == null) return;
       await (_db.update(_db.offlineAssignments)

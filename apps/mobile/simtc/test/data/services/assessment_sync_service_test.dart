@@ -1050,6 +1050,7 @@ void main() {
       String id, {
       String? known,
       String owner = 'user-1',
+      String consultant = 'c-1',
       OfflineAssignmentStatus status = OfflineAssignmentStatus.pending,
       DateTime? createdAt,
     }) async {
@@ -1057,7 +1058,7 @@ void main() {
             participantId: id,
             sessionId: 'sess-1',
             ownerUserId: owner,
-            consultantId: 'c-1',
+            consultantId: consultant,
             consultantName: 'Consultor Um',
             participantName: 'Participante $id',
             knownAssessmentStartTime: Value(known),
@@ -1483,6 +1484,86 @@ void main() {
       await db.update(db.offlineAssignments).write(const OfflineAssignmentsCompanion(
           status: Value(OfflineAssignmentStatus.refused)));
       await until(() => !sync.hasPendingAssignments);
+    });
+
+    test(
+        'trocar de usuário no meio da aplicação do resultado para tudo: o 2º '
+        'item não chama o unassign e a reserva do outro usuário fica intacta',
+        () async {
+      await seedParticipant('tp-1');
+      await seedParticipant('tp-2');
+      await reserve('tp-1');
+      await reserve('tp-2');
+      final gate = Completer<Response<List<dynamic>>>();
+      assignHandler = (claims) {
+        if (claims.length == 2) return gate.future;
+        return assignReply(const []);
+      };
+      final firstUnassign = Completer<void>();
+      var unassigns = 0;
+      when(() => api.post<Map<String, dynamic>>('/practical-assessments/unassign',
+          data: any(named: 'data'))).thenAnswer((_) async {
+        unassigns++;
+        await firstUnassign.future;
+        return Response<Map<String, dynamic>>(
+          requestOptions: RequestOptions(path: '/practical-assessments/unassign'),
+          statusCode: 201,
+          data: <String, dynamic>{},
+        );
+      });
+
+      startService(
+          retryDelays: const [Duration(hours: 1)], participantRepository: real);
+      await until(() => assignCalls.isNotEmpty);
+      // As duas reservas somem no meio do envio: o aceito vira `unassign`.
+      await db.delete(db.offlineAssignments).go();
+      gate.complete(assignReply([fulfilled('tp-1'), fulfilled('tp-2')]));
+      await until(() => unassigns == 1);
+
+      user.value = 'user-2';
+      await reserve('tp-2', owner: 'user-2', consultant: 'c-2');
+      firstUnassign.complete();
+      await settle();
+
+      expect(unassigns, 1, reason: 'o 2º item era de quem saiu');
+      final theirs = (await reservation('tp-2'))!;
+      expect(theirs.ownerUserId, 'user-2');
+      expect(theirs.status, OfflineAssignmentStatus.pending);
+    });
+
+    test(
+        'R15: com o serviço parado e a reserva já recusada, confirmar o '
+        'rascunho marca assignmentRefused sem outro gatilho', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+      startService(participantRepository: real);
+      await settle();
+
+      final late = await confirmed('tp-1');
+
+      await until(() async =>
+          (await row(late.id)).lastError == SendFailure.assignmentRefused);
+      expect(sent, isEmpty);
+    });
+
+    test(
+        'reserva pendente desfeita localmente solta a avaliação segurada: ela '
+        'sai sem outro gatilho e sem laço', () async {
+      await seedParticipant('tp-1');
+      await reserve('tp-1');
+      final held = await confirmed('tp-1');
+      assignHandler = (_) => throw const ApiException(message: 'x', statusCode: 404);
+      startService(
+          retryDelays: const [Duration(hours: 1)], participantRepository: real);
+      await until(() async => (await reservation('tp-1'))!.attemptCount >= 1);
+      await settle();
+      expect(sent, isEmpty);
+
+      expect(await real.unassign('tp-1'), isA<Success<void>>());
+
+      await until(() async => await statusOf(held.id) == LocalSyncStatus.synced);
+      await settle();
+      expect(sent, hasLength(1));
     });
 
     test('reservas de outro dono não saem no nome de quem está logado', () async {

@@ -328,6 +328,13 @@ class AssessmentSyncService extends ChangeNotifier {
         if (a.status == OfflineAssignmentStatus.pending) a.participantId,
     };
     final isNew = pending.difference(_knownPendingReservations).isNotEmpty;
+    // Reserva que deixou de ser pendente (desatribuída aqui, ou um `assign`
+    // online a trocou) solta a avaliação segurada dela: sem isto ela esperaria
+    // outro gatilho. Com uma rodada no ar não precisa: ela lê a fila depois
+    // das reservas — e é o que evita uma rodada a mais a cada aceita.
+    final released = _knownPendingReservations
+        .difference(pending)
+        .any(_hasIdleQueuedAssessment);
     _knownPendingReservations = pending;
 
     final has = pending.isNotEmpty;
@@ -335,8 +342,13 @@ class AssessmentSyncService extends ChangeNotifier {
       _hasPendingAssignments = has;
       notifyListeners();
     }
-    if (isNew) unawaited(syncNow());
+    if (isNew || (released && !isSending)) unawaited(syncNow());
   }
+
+  bool _hasIdleQueuedAssessment(String participantId) => _queue.any((a) =>
+      a.trainingParticipantId == participantId &&
+      a.syncStatus == LocalSyncStatus.pendingSync &&
+      !_sendingIds.contains(a.id));
 
   /// "Descartar" da aba Sincronizar (decisão de 01/10/2026): apaga do
   /// aparelho a avaliação que o servidor recusou — só se ela ainda estiver
@@ -534,7 +546,9 @@ class AssessmentSyncService extends ChangeNotifier {
           return _AssignmentsRound.stop;
         }
         appLog('Envio das reservas offline falhou: ${error.message}');
-        await _recordAttempts(chunk);
+        // Trocou de usuário: nada é aplicado, nem a contagem da tentativa.
+        if (_userId != userId) return _AssignmentsRound.stop;
+        await _recordAttempts(chunk, userId);
         return _AssignmentsRound.unsent;
       }
 
@@ -546,17 +560,24 @@ class AssessmentSyncService extends ChangeNotifier {
       final sessions = <String>{};
       var unsent = false;
       for (final reservation in chunk) {
+        // A cada item: os awaits daqui (banco e rede) deixam o usuário trocar
+        // no meio, e o resto da resposta é de quem saiu.
+        if (_userId != userId) return _AssignmentsRound.stop;
         final item = outcome[reservation.participantId];
         if (item == null) {
           unsent = true;
           await _participants.recordAssignmentAttempt(
-              reservation.participantId, _now());
+            reservation.participantId,
+            _now(),
+            ownerUserId: userId,
+          );
         } else if (item.fulfilled) {
-          await _applyAccepted(reservation);
+          await _applyAccepted(reservation, userId);
           sessions.add(reservation.sessionId);
         } else {
           final refused = await _participants.refuseOfflineAssignment(
             reservation.participantId,
+            ownerUserId: userId,
             code: item.code,
             message: item.message,
           );
@@ -575,26 +596,37 @@ class AssessmentSyncService extends ChangeNotifier {
   /// no ar (desatribuída localmente, ou um `assign` online a trocou). O
   /// servidor agora tem o participante com este consultor: se a linha local
   /// não diz isso, libera-o no servidor (melhor esforço, nunca lança).
-  Future<void> _applyAccepted(OfflineAssignment reservation) async {
-    final confirmed =
-        await _participants.confirmOfflineAssignment(reservation.participantId);
-    if (confirmed) return;
+  ///
+  /// O `unassign` online leva o token de quem está logado agora: só sai se
+  /// [userId], o dono da reserva, ainda é esse usuário.
+  Future<void> _applyAccepted(OfflineAssignment reservation, String userId) async {
+    final confirmed = await _participants.confirmOfflineAssignment(
+      reservation.participantId,
+      ownerUserId: userId,
+    );
+    if (confirmed || _userId != userId) return;
     try {
       final local =
           await _participants.findParticipant(reservation.participantId);
       final stillWithHim = local?.status == ParticipantStatus.emAvaliacao &&
           local?.assignedConsultantId == reservation.consultantId;
-      if (stillWithHim) return;
+      if (stillWithHim || _userId != userId) return;
       await _participants.unassign(reservation.participantId);
     } catch (error) {
       appLog('Não foi possível liberar a reserva desfeita: $error');
     }
   }
 
-  Future<void> _recordAttempts(List<OfflineAssignment> chunk) async {
+  Future<void> _recordAttempts(
+    List<OfflineAssignment> chunk,
+    String userId,
+  ) async {
     for (final reservation in chunk) {
       await _participants.recordAssignmentAttempt(
-          reservation.participantId, _now());
+        reservation.participantId,
+        _now(),
+        ownerUserId: userId,
+      );
     }
   }
 
