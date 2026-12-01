@@ -373,6 +373,18 @@ class AssessmentRepository {
       return EditStart.unavailable;
     }
 
+    // A edição SUBSTITUI as faltas do servidor, e o envio só leva as que o
+    // catálogo do aparelho conhece. Com o catálogo carregado, uma falta baixada
+    // fora dele sumiria do servidor sem ninguém ter decidido isso: não abre.
+    // (Catálogo vazio não entra aqui: a fila espera o catálogo antes de enviar.)
+    final infractionOfNote = await _infractionOfNote();
+    if (infractionOfNote.isNotEmpty &&
+        remote.items.any(
+          (item) => infractionOfNote[item.infractionNoteId] != item.infractionId,
+        )) {
+      return EditStart.unavailable;
+    }
+
     final session = await (_db.select(_db.sessions)
           ..where((t) => t.id.equals(sessionId)))
         .getSingleOrNull();
@@ -858,6 +870,23 @@ class AssessmentRepository {
             .getSingleOrNull();
         if (row == null) continue;
         final remote = failure == null ? accepted[id] : null;
+        if (row.syncStatus == LocalSyncStatus.draft) {
+          // O consultor reabriu a linha para editar enquanto o envio estava no
+          // ar: não a devolve a `synced`/`error` (o checklist aberto perderia a
+          // correção). Se o servidor aceitou, guarda os ids e faz do rascunho
+          // uma edição a partir da revisão devolvida.
+          if (remote != null) {
+            await (_db.update(_db.localAssessments)
+                  ..where((t) => t.id.equals(id)))
+                .write(LocalAssessmentsCompanion(
+              remoteAssessmentId: Value(remote.assessmentId),
+              syncedRevision: Value(remote.revision),
+              editedFromRevision: Value(remote.revision),
+              updatedAt: Value(at),
+            ));
+          }
+          continue;
+        }
         await (_db.update(_db.localAssessments)
               ..where((t) => t.id.equals(id)))
             .write(
@@ -891,6 +920,18 @@ class AssessmentRepository {
           ..where((t) => t.id.equals(localAssessmentId)))
         .getSingleOrNull();
     if (row == null) return;
+    if (row.syncStatus == LocalSyncStatus.draft) {
+      // Reaberta durante o envio: o rascunho segue, agora a partir da revisão
+      // que o servidor acabou de gravar.
+      await (_db.update(_db.localAssessments)
+            ..where((t) => t.id.equals(localAssessmentId)))
+          .write(LocalAssessmentsCompanion(
+        syncedRevision: Value(newRevision),
+        editedFromRevision: Value(newRevision),
+        updatedAt: Value(at),
+      ));
+      return;
+    }
     await (_db.update(_db.localAssessments)
           ..where((t) => t.id.equals(localAssessmentId)))
         .write(

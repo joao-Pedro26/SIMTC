@@ -1825,6 +1825,25 @@ void main() {
           reason: 'valem as faltas do servidor, não as antigas daqui');
     });
 
+    test('falta baixada que o catálogo do aparelho não conhece: não abre a edição (substituiria e apagaria no servidor)',
+        () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      await db.into(db.assessmentCategories).insert(
+          AssessmentCategoriesCompanion.insert(
+              id: 'cat-1', code: 'A', name: 'Antes', order: 1));
+      await db.into(db.infractions).insert(InfractionsCompanion.insert(
+          id: 'inf-1', categoryId: 'cat-1', description: 'Cinto', order: 1));
+      await db.into(db.infractionNotes).insert(InfractionNotesCompanion.insert(
+          id: 'note-a', infractionId: 'inf-1', noteType: 'M', deduction: 5));
+      // `remote` traz também a note-b/inf-2, que este catálogo não tem.
+      final repo = withRemote(() => Success(remote));
+
+      final result = await startEdit(repo);
+
+      expect(result, EditStart.unavailable);
+      expect(await repository.findByParticipant('tp-1'), isNull);
+    });
+
     test('avaliação de outro dono: baixa de novo e a linha passa a ser do dono atual',
         () async {
       await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
@@ -1934,6 +1953,75 @@ void main() {
       expect(saved.syncStatus, LocalSyncStatus.pendingSync);
       expect(saved.editedFromRevision, 4);
       expect((await repository.loadEditQueue('user-1')).map((e) => e.id), [a.id]);
+    });
+  });
+
+  group('resposta do envio com a linha reaberta para edição (revisão final, C1)', () {
+    test('edição aceita enquanto o consultor reabriu a linha: continua rascunho, com a revisão nova como partida',
+        () async {
+      final a = await insertDraft('tp-1');
+      await repository.confirm(a.id, participantName: 'P', score: 90);
+      await write(
+        a.id,
+        const LocalAssessmentsCompanion(
+          editedFromRevision: Value(2),
+          remoteAssessmentId: Value('pa-1'),
+          syncedRevision: Value(2),
+        ),
+      );
+      // A resposta ainda não chegou e ele toca em "Editar avaliação" de novo.
+      await repository.startEdit(
+        ownerUserId: 'user-1',
+        trainingParticipantId: 'tp-1',
+        sessionId: 'sess-1',
+        participantName: 'P',
+      );
+
+      await repository.saveEditResult(a.id, newRevision: 3, at: DateTime(2026, 9, 29, 9));
+
+      final after = await row(a.id);
+      expect(after.syncStatus, LocalSyncStatus.draft);
+      expect(after.editedFromRevision, 3);
+      expect(after.syncedRevision, 3);
+    });
+
+    test('avaliação aceita no /sync enquanto foi reaberta: vira edição a partir da revisão devolvida',
+        () async {
+      final a = await insertDraft('tp-1');
+      await repository.confirm(a.id, participantName: 'P', score: 90);
+      await repository.startEdit(
+        ownerUserId: 'user-1',
+        trainingParticipantId: 'tp-1',
+        sessionId: 'sess-1',
+        participantName: 'P',
+      );
+
+      await repository.saveSendResults(
+        {a.id: null},
+        at: DateTime(2026, 9, 29, 9),
+        accepted: {a.id: (assessmentId: 'pa-9', revision: 0)},
+      );
+
+      final after = await row(a.id);
+      expect(after.syncStatus, LocalSyncStatus.draft);
+      expect(after.remoteAssessmentId, 'pa-9');
+      expect(after.syncedRevision, 0);
+      expect(after.editedFromRevision, 0);
+    });
+
+    test('falha de envio com a linha reaberta não a tira do rascunho', () async {
+      final a = await insertDraft('tp-1');
+      await repository.confirm(a.id, participantName: 'P', score: 90);
+      await repository.startEdit(
+        ownerUserId: 'user-1',
+        trainingParticipantId: 'tp-1',
+        sessionId: 'sess-1',
+        participantName: 'P',
+      );
+
+      await repository.saveSendResults({a.id: 'sem conexão'}, at: DateTime(2026, 9, 29, 9));
+
+      expect((await row(a.id)).syncStatus, LocalSyncStatus.draft);
     });
   });
 
