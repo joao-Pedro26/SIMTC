@@ -834,4 +834,134 @@ void main() {
       expect(find.text('origem'), findsOneWidget);
     });
   });
+
+  // Edição de avaliação concluída (01/12/2026).
+  group('Editar avaliação', () {
+    Future<void> assessedBy(String consultant) {
+      return (db.update(db.participants)..where((t) => t.id.equals('tp-1')))
+          .write(ParticipantsCompanion(assessedByConsultantId: Value(consultant)));
+    }
+
+    testWidgets('o dono vê "Editar avaliação" no Resultado de Aprovado', (tester) async {
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy('c-eu');
+      serverAnswers(serverJson());
+
+      await pumpResult(tester);
+
+      expect(find.text('Editar avaliação'), findsOneWidget);
+      expect(find.text('Reavaliar'), findsNothing);
+      expect(find.widgetWithText(AppCtaButton, 'Editar avaliação'), findsOneWidget,
+          reason: 'sozinho, é o botão principal');
+    });
+
+    testWidgets('em Não recomendado aparecem Reavaliar e Editar avaliação', (tester) async {
+      await seedParticipant(status: 'NAO_RECOMENDADO', score: 62.5);
+      await assessedBy('c-eu');
+      serverAnswers(serverJson());
+
+      await pumpResult(tester);
+
+      expect(find.widgetWithText(AppCtaButton, 'Reavaliar'), findsOneWidget);
+      expect(find.widgetWithText(AppSecondaryButton, 'Editar avaliação'), findsOneWidget);
+    });
+
+    testWidgets('de outro consultor, sem o botão', (tester) async {
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy('c-outro');
+      serverAnswers(serverJson());
+
+      await pumpResult(tester);
+
+      expect(find.text('Editar avaliação'), findsNothing);
+    });
+
+    testWidgets(
+        'sem internet e sem dados no aparelho: mostra o aviso e não abre o checklist',
+        (tester) async {
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy('c-eu');
+      serverAnswers(serverJson());
+      await pumpResult(tester);
+
+      await tester.tap(find.text('Editar avaliação'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Para editar esta avaliação, conecte-se uma vez para baixar as faltas.'),
+          findsOneWidget);
+      expect(find.byType(ChecklistScreen), findsNothing);
+      expect(find.byType(ResultScreen), findsOneWidget);
+    });
+
+    /// A avaliação já aceita pelo servidor (id e revisão iguais aos do cache).
+    Future<void> acceptedHere() async {
+      await seedParticipant(status: 'APROVADO', score: 85);
+      await (db.update(db.participants)..where((t) => t.id.equals('tp-1'))).write(
+          const ParticipantsCompanion(
+              assessedByConsultantId: Value('c-eu'),
+              assessmentId: Value('pa-1'),
+              assessmentRevision: Value(4)));
+      await confirmedHere({'inf-1': 'inf-1-PM'});
+      final local = await db.select(db.localAssessments).getSingle();
+      await assessmentRepository.saveSendResults(
+        {local.id: null},
+        at: at(9, 0),
+        accepted: {local.id: (assessmentId: 'pa-1', revision: 4)},
+      );
+      serverAnswers(serverJson());
+    }
+
+    testWidgets('tocar abre o checklist em edição, por cima do Resultado', (tester) async {
+      await acceptedHere();
+      await pumpResult(tester);
+      expect(find.text('Editar avaliação'), findsOneWidget);
+
+      await tester.tap(find.text('Editar avaliação'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChecklistScreen), findsOneWidget);
+      expect(find.textContaining('Editando avaliação enviada'), findsOneWidget);
+      expect(find.text('Finalizar avaliação'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Voltar'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ResultScreen), findsOneWidget);
+    });
+
+    testWidgets('dois toques rápidos abrem um checklist só', (tester) async {
+      await acceptedHere();
+      await pumpResult(tester);
+
+      await tester.tap(find.text('Editar avaliação'));
+      await tester.tap(find.text('Editar avaliação'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChecklistScreen), findsOneWidget);
+    });
+
+    testWidgets('com edição na fila, Reavaliar some e o aviso diz "Edição na fila de envio"',
+        (tester) async {
+      await seedParticipant(status: 'NAO_RECOMENDADO', score: 62.5);
+      await assessedBy('c-eu');
+      await confirmedHere({'inf-1': 'inf-1-PM'});
+      await (db.update(db.localAssessments))
+          .write(const LocalAssessmentsCompanion(editedFromRevision: Value(2)));
+
+      await pumpResult(tester);
+
+      expect(find.text('Reavaliar'), findsNothing);
+      expect(find.textContaining('Edição na fila de envio'), findsOneWidget);
+    });
+
+    testWidgets('logo depois do "Confirmar" só há "Próximo participante"', (tester) async {
+      await seedParticipant(status: 'EM_AVALIACAO');
+      await confirmedHere({'inf-1': 'inf-1-PM'});
+
+      await pumpResult(tester, justConfirmed: true);
+
+      expect(find.text('Próximo participante'), findsOneWidget);
+      expect(find.text('Editar avaliação'), findsNothing);
+    });
+  });
+
 }

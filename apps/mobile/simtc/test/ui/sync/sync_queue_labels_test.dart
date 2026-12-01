@@ -77,4 +77,33 @@ void main() {
     expect(assignmentRefusalReason('NOT_ASSESSABLE'), 'recusada pelo servidor');
     expect(assignmentRefusalReason(null), 'recusada pelo servidor');
   });
+
+  test('uma edição de avaliação concluída se diz "Edição de avaliação"', () {
+    expect(
+      queueItemMeta(
+        queuedAssessment('1',
+            score: 86.6667,
+            endTime: DateTime(2026, 9, 29, 8, 41),
+            editedFromRevision: 2),
+        QueueItemState.queued,
+        agora,
+      ),
+      'Edição de avaliação · 86,7% · 08:41',
+    );
+    expect(
+      queueItemMeta(
+        queuedAssessment(
+          '2',
+          status: LocalSyncStatus.error,
+          lastAttemptAt: DateTime(2026, 9, 29, 7, 58),
+          lastError: 'a avaliação mudou no servidor',
+          editedFromRevision: 2,
+        ),
+        QueueItemState.failed,
+        agora,
+      ),
+      'Edição de avaliação · Falhou às 07:58 · a avaliação mudou no servidor',
+    );
+  });
+
 }

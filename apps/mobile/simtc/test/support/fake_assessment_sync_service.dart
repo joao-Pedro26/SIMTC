@@ -120,6 +120,7 @@ LocalAssessment queuedAssessment(
   DateTime? endTime,
   DateTime? lastAttemptAt,
   String? lastError,
+  int? editedFromRevision,
 }) {
   final at = endTime ?? DateTime.now();
   return LocalAssessment(
@@ -138,6 +139,9 @@ LocalAssessment queuedAssessment(
     score: score,
     lastAttemptAt: lastAttemptAt,
     lastError: lastError,
+    remoteAssessmentId: editedFromRevision == null ? null : 'pa-$participantId',
+    syncedRevision: editedFromRevision,
+    editedFromRevision: editedFromRevision,
   );
 }
 

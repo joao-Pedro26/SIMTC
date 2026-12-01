@@ -14,6 +14,7 @@ import '../checklist/checklist_badges.dart';
 import '../checklist/checklist_sections.dart';
 import '../core/form_factor.dart';
 import '../core/open_once.dart';
+import '../core/transient_message.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/note_colors.dart';
 import '../core/theme/app_icons.dart';
@@ -76,6 +77,7 @@ class _ResultScreenState extends State<ResultScreen> {
       participantId: widget.participantId,
       ownerUserId: user.id,
       consultantId: user.consultantId,
+      isAdmin: user.isAdmin,
       justConfirmed: widget.justConfirmed,
       assessmentRepository: context.read<AssessmentRepository>(),
       participantRepository: context.read<ParticipantRepository>(),
@@ -566,21 +568,76 @@ class _ResultScreenState extends State<ResultScreen> {
         // em seguida (decisão de 01/10/2026).
         onPressed: () => Navigator.of(context).maybePop(),
       );
-    } else if (_viewModel.canReevaluate) {
-      content = AppCtaButton(
-        label: 'Reavaliar',
-        icon: AppIcons.retry,
-        size: size,
-        // Vale offline: o "Iniciar avaliação" do checklist reserva o
-        // participante no aparelho (a reserva offline). Se o cache não tiver a
-        // avaliação vista, o repositório devolve o "precisa de internet" de
-        // sempre.
-        onPressed: _reevaluate,
-      );
+    } else if (_viewModel.canReevaluate || _viewModel.canEdit) {
+      // No máximo dois botões: o "Reavaliar" é o principal quando existe, e o
+      // "Editar avaliação" fica ao lado como secundário; sozinho, é o principal.
+      final reevaluate = _viewModel.canReevaluate
+          ? AppCtaButton(
+              label: 'Reavaliar',
+              icon: AppIcons.retry,
+              size: size,
+              // Vale offline: o "Iniciar avaliação" do checklist reserva o
+              // participante no aparelho (a reserva offline). Se o cache não
+              // tiver a avaliação vista, o repositório devolve o "precisa de
+              // internet" de sempre.
+              onPressed: _reevaluate,
+            )
+          : null;
+      const editLabel = 'Editar avaliação';
+      final onEdit = _viewModel.isStartingEdit ? null : _edit;
+      if (reevaluate == null) {
+        content = AppCtaButton(
+          label: editLabel,
+          icon: AppIcons.edit,
+          size: size,
+          onPressed: onEdit,
+        );
+      } else if (!_viewModel.canEdit) {
+        content = reevaluate;
+      } else {
+        content = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            reevaluate,
+            const SizedBox(height: AppSpacing.sm),
+            AppSecondaryButton(label: editLabel, icon: AppIcons.edit, onPressed: onEdit),
+          ],
+        );
+      }
     } else {
       return null;
     }
     return content;
+  }
+
+  /// "Editar avaliação" (01/12/2026): abre o checklist com as faltas já
+  /// marcadas, por cima do Resultado, como o "Reavaliar". Precisa que as
+  /// faltas estejam no aparelho; senão baixa uma vez, e sem internet avisa.
+  Future<void> _edit() async {
+    final result = await _viewModel.startEdit();
+    if (!mounted) return;
+    switch (result) {
+      case EditStart.ready:
+        if (!context.claimOpen()) return;
+        context.push(
+          AppRoutes.participantChecklist(
+            widget.sessionId,
+            widget.participantId,
+            fromResult: true,
+          ),
+        );
+      case EditStart.needsInternet:
+        showTransientMessage(
+          this,
+          'Para editar esta avaliação, conecte-se uma vez para baixar as faltas.',
+        );
+      case EditStart.unavailable:
+        showTransientMessage(
+          this,
+          'Não foi possível abrir a edição desta avaliação. Tente de novo.',
+        );
+    }
   }
 
   /// "Reavaliar": abre o checklist em "não iniciada" por cima do Resultado,

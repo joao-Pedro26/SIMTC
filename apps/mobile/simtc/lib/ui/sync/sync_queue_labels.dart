@@ -29,14 +29,21 @@ String queueItemTitle(LocalAssessment item) {
   return name.isEmpty ? 'Participante' : name;
 }
 
+/// O rótulo de uma edição de avaliação concluída na aba Sincronizar.
+const String editLabel = 'Edição de avaliação';
+
 /// "Avaliação prática · 86,7% · 08:41" ou "Falhou às 07:58 · tempo
 /// esgotado". Sem o "+ assinatura" do canvas: a assinatura saiu do app em
 /// 20/09/2026.
 String queueItemMeta(LocalAssessment item, QueueItemState state, DateTime now) {
+  // Edição de avaliação concluída (01/12/2026): outro rótulo, no lugar do de
+  // avaliação normal.
+  final edit = item.editedFromRevision != null;
   if (state == QueueItemState.failed) {
     final at = item.lastAttemptAt;
     final reason = item.lastError ?? '';
     return [
+      if (edit) editLabel,
       at == null ? 'Falhou' : 'Falhou ${atLabel(at, now)}',
       if (reason.isNotEmpty) reason,
     ].join(' · ');
@@ -45,7 +52,7 @@ String queueItemMeta(LocalAssessment item, QueueItemState state, DateTime now) {
   final score = item.score;
   final end = item.endTime;
   return [
-    'Avaliação prática',
+    edit ? editLabel : 'Avaliação prática',
     if (score != null) percentLabel(score),
     if (end != null) clockLabel(end, now),
   ].join(' · ');

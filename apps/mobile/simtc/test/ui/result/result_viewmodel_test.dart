@@ -196,12 +196,17 @@ void main() {
     when(() => api.get<Object?>(resultPath)).thenThrow(error);
   }
 
-  ResultViewModel buildViewModel({bool justConfirmed = false, String? consultantId = 'c-eu'}) {
+  ResultViewModel buildViewModel({
+    bool justConfirmed = false,
+    String? consultantId = 'c-eu',
+    bool isAdmin = false,
+  }) {
     return ResultViewModel(
       sessionId: 'sess-1',
       participantId: 'tp-1',
       ownerUserId: 'user-1',
       consultantId: consultantId,
+      isAdmin: isAdmin,
       justConfirmed: justConfirmed,
       assessmentRepository: assessmentRepository,
       participantRepository: participantRepository,
@@ -528,4 +533,165 @@ void main() {
       expect(vm.canReevaluate, isFalse);
     });
   });
+
+  // Edição de avaliação concluída (01/12/2026).
+  group('Editar avaliação', () {
+    Future<void> assessedBy(String? consultant) {
+      return (db.update(db.participants)..where((t) => t.id.equals('tp-1')))
+          .write(ParticipantsCompanion(assessedByConsultantId: Value(consultant)));
+    }
+
+    Future<ResultViewModel> opened({
+      bool justConfirmed = false,
+      String? consultantId = 'c-eu',
+      bool isAdmin = false,
+    }) async {
+      final vm = buildViewModel(
+        justConfirmed: justConfirmed,
+        consultantId: consultantId,
+        isAdmin: isAdmin,
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+      await settle();
+      return vm;
+    }
+
+    test('verdadeiro para o dono, com a sessão em andamento e o participante aprovado',
+        () async {
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy('c-eu');
+      serverAnswers(serverJson());
+
+      expect((await opened()).canEdit, isTrue);
+    });
+
+    test('em "Não recomendado" o dono também pode editar, ao lado do Reavaliar',
+        () async {
+      await seedParticipant(status: 'NAO_RECOMENDADO', score: 62.5);
+      await assessedBy('c-eu');
+      serverAnswers(serverJson());
+
+      final vm = await opened();
+
+      expect(vm.canEdit, isTrue);
+      expect(vm.canReevaluate, isTrue);
+    });
+
+    test('falso com a sessão concluída', () async {
+      await (db.update(db.sessions)..where((t) => t.id.equals('sess-1')))
+          .write(const SessionsCompanion(status: Value('CONCLUIDO')));
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy('c-eu');
+      serverAnswers(serverJson());
+
+      expect((await opened()).canEdit, isFalse);
+    });
+
+    test('falso para participante que não está avaliado (EM_AVALIACAO)', () async {
+      await seedParticipant(status: 'EM_AVALIACAO', assignedTo: 'c-eu');
+      await assessedBy('c-eu');
+      serverAnswers(serverJson());
+
+      expect((await opened()).canEdit, isFalse);
+    });
+
+    test('falso para a avaliação de outro consultor', () async {
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy('c-outro');
+      serverAnswers(serverJson());
+
+      expect((await opened()).canEdit, isFalse);
+    });
+
+    test('falso logo depois do "Confirmar" (justConfirmed)', () async {
+      await seedParticipant(status: 'EM_AVALIACAO', assignedTo: 'c-eu');
+      await confirmedHere();
+
+      expect((await opened(justConfirmed: true)).canEdit, isFalse);
+    });
+
+    test('verdadeiro para ADMIN, mesmo com a avaliação de outro consultor', () async {
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy('c-outro');
+      serverAnswers(serverJson());
+
+      expect((await opened(isAdmin: true)).canEdit, isTrue);
+    });
+
+    test('sem perfil de consultor e sem ser ADMIN, nunca (nulo não é igual a nulo)',
+        () async {
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy(null);
+      serverAnswers(serverJson());
+
+      expect((await opened(consultantId: null)).canEdit, isFalse);
+    });
+
+    test('avaliação do aparelho ainda na fila: vale o que a linha local diz', () async {
+      await seedParticipant(status: 'EM_AVALIACAO', assignedTo: 'c-eu');
+      await confirmedHere();
+
+      final vm = await opened();
+
+      expect(vm.canEdit, isTrue);
+      expect(vm.canReevaluate, isFalse);
+    });
+
+    test('com edição na fila: Reavaliar some, o aviso diz "Edição na fila de envio"',
+        () async {
+      await seedParticipant(status: 'NAO_RECOMENDADO', score: 62.5);
+      await assessedBy('c-eu');
+      final local = await confirmedHere();
+      await (db.update(db.localAssessments)..where((t) => t.id.equals(local.id)))
+          .write(const LocalAssessmentsCompanion(editedFromRevision: Value(2)));
+
+      final vm = await opened();
+
+      expect(vm.isEditQueued, isTrue);
+      expect(vm.canReevaluate, isFalse);
+      expect(vm.sendNotice, startsWith('Edição na fila de envio'));
+    });
+
+    test('edição recusada pelo servidor: sem "Editar" (descarta-se na aba Sincronizar)',
+        () async {
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy('c-eu');
+      final local = await confirmedHere();
+      await (db.update(db.localAssessments)..where((t) => t.id.equals(local.id)))
+          .write(const LocalAssessmentsCompanion(editedFromRevision: Value(2)));
+      await assessmentRepository.saveSendResults(
+        {local.id: 'a avaliação mudou no servidor'},
+        at: DateTime(2026, 9, 30, 9),
+      );
+
+      expect((await opened()).canEdit, isFalse);
+    });
+
+    test('startEdit abre a linha local e devolve ready', () async {
+      await seedParticipant(status: 'EM_AVALIACAO', assignedTo: 'c-eu');
+      final local = await confirmedHere();
+      final vm = await opened();
+
+      final result = await vm.startEdit();
+
+      expect(result, EditStart.ready);
+      final row = await (db.select(db.localAssessments)
+            ..where((t) => t.id.equals(local.id)))
+          .getSingle();
+      expect(row.syncStatus, LocalSyncStatus.draft);
+    });
+
+    test('startEdit sem dados no aparelho e sem como baixar: needsInternet',
+        () async {
+      await seedParticipant(status: 'APROVADO', score: 90);
+      await assessedBy('c-eu');
+      serverAnswers(serverJson());
+      final vm = await opened();
+
+      expect(await vm.startEdit(), EditStart.needsInternet);
+      expect(vm.isStartingEdit, isFalse);
+    });
+  });
+
 }

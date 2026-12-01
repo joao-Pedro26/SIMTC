@@ -694,4 +694,76 @@ void main() {
       findsOneWidget,
     );
   });
+
+  group('edição de avaliação concluída (01/12/2026)', () {
+    testWidgets('edição na fila aparece como "Edição de avaliação"', (tester) async {
+      await pump(tester, queue: [
+        queuedAssessment('1',
+            participantName: 'Ana Paula Ribeiro', score: 80, editedFromRevision: 2),
+      ]);
+
+      expect(find.text('Ana Paula Ribeiro'), findsOneWidget);
+      expect(find.textContaining('Edição de avaliação'), findsOneWidget);
+      expect(find.textContaining('Avaliação prática'), findsNothing);
+    });
+
+    testWidgets(
+        'edição recusada mostra o motivo e "Descartar edição"; descartar apaga a linha',
+        (tester) async {
+      final refused = queuedAssessment(
+        '3',
+        participantName: 'Marcos Vinícius Alves',
+        status: LocalSyncStatus.error,
+        lastAttemptAt: DateTime(2026, 9, 29, 8, 5),
+        lastError: SendFailure.editRevisionConflict,
+        editedFromRevision: 2,
+      );
+      await pump(tester, queue: [refused]);
+
+      expect(
+        find.text('Edição de avaliação · Falhou às 08:05 · a avaliação mudou no servidor'),
+        findsOneWidget,
+      );
+      expect(find.text('Tentar novamente'), findsNothing,
+          reason: 'reenviar uma edição recusada não muda a resposta');
+      await tester.tap(find.text('Descartar edição'));
+      await tester.pumpAndSettle();
+      expect(find.text('Descartar a edição?'), findsOneWidget);
+      expect(
+        find.text('A edição de Marcos Vinícius Alves não foi aceita pelo servidor '
+            'e será apagada deste aparelho. Vale a avaliação já enviada.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(sync.discardCalls, isEmpty);
+
+      await tester.tap(find.text('Descartar edição'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Descartar'));
+      await tester.pumpAndSettle();
+
+      expect(sync.discardCalls, [refused.id]);
+      expect(find.text('Marcos Vinícius Alves'), findsNothing);
+    });
+
+    testWidgets('edição com falha de rede continua com "Tentar novamente" e sem descartar',
+        (tester) async {
+      await pump(tester, queue: [
+        queuedAssessment(
+          '4',
+          participantName: 'Ana Paula Ribeiro',
+          status: LocalSyncStatus.error,
+          lastAttemptAt: DateTime(2026, 9, 29, 8, 5),
+          lastError: SendFailure.noConnection,
+          editedFromRevision: 2,
+        ),
+      ]);
+
+      expect(find.text('Tentar novamente'), findsOneWidget);
+      expect(find.text('Descartar edição'), findsNothing);
+    });
+  });
+
 }

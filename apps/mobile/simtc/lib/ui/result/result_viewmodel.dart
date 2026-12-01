@@ -11,6 +11,7 @@ import '../../data/repositories/assessment_repository.dart';
 import '../../data/repositories/participant_repository.dart';
 import '../../data/repositories/session_repository.dart';
 import '../../data/services/api/api_exception.dart';
+import '../../data/services/assessment_sync_service.dart' show SendFailure;
 import '../../data/services/connectivity_service.dart';
 import '../../data/services/local/app_database.dart';
 import '../../utils/result.dart';
@@ -69,6 +70,7 @@ class ResultViewModel extends ChangeNotifier {
     required SessionRepository sessionRepository,
     required ConnectivityService connectivity,
     this.consultantId,
+    this.isAdmin = false,
     DateTime Function()? now,
   })  : _assessmentRepository = assessmentRepository,
         _participantRepository = participantRepository,
@@ -91,6 +93,10 @@ class ResultViewModel extends ChangeNotifier {
   /// não há "Reavaliar".
   final String? consultantId;
 
+  /// O usuário logado é ADMIN: pode corrigir a avaliação de qualquer
+  /// consultor ([canEdit]).
+  final bool isAdmin;
+
   final AssessmentRepository _assessmentRepository;
   final ParticipantRepository _participantRepository;
   final AssessmentCatalogRepository _catalogRepository;
@@ -105,6 +111,7 @@ class ResultViewModel extends ChangeNotifier {
 
   bool _disposed = false;
   bool _loading = true;
+  bool _startingEdit = false;
   TrainingSession? _session;
   SessionParticipant? _participant;
   LocalAssessment? _local;
@@ -179,11 +186,13 @@ class ResultViewModel extends ChangeNotifier {
     if (_source != ResultSource.device || local == null) return null;
     final at = local.lastAttemptAt;
     final now = _now();
+    final edit = local.editedFromRevision != null;
     return switch (local.syncStatus) {
-      LocalSyncStatus.pendingSync =>
-        'Na fila de envio — sai sozinha quando houver conexão.',
+      LocalSyncStatus.pendingSync => edit
+          ? 'Edição na fila de envio — sai sozinha quando houver conexão.'
+          : 'Na fila de envio — sai sozinha quando houver conexão.',
       LocalSyncStatus.error => '${[
-          'Erro no envio',
+          edit ? 'Erro no envio da edição' : 'Erro no envio',
           if (at != null) 'falhou ${atLabel(at, now)}',
           if (local.lastError != null) local.lastError!,
         ].join(' · ')}.',
@@ -211,6 +220,62 @@ class ResultViewModel extends ChangeNotifier {
         !waiting &&
         _session?.status == SessionStatus.emAndamento &&
         _participant?.status == ParticipantStatus.necessitaReavaliacao;
+  }
+
+  /// A avaliação do aparelho que o Resultado mostra é uma edição de
+  /// avaliação concluída que espera o envio (ou falhou).
+  bool get isEditQueued => _local?.editedFromRevision != null;
+
+  /// Há uma abertura de edição em andamento ([startEdit]): o botão espera.
+  bool get isStartingEdit => _startingEdit;
+
+  /// "Editar avaliação" (01/12/2026): corrigir as faltas de uma avaliação
+  /// concluída, com o treinamento ainda em andamento. Quem pode: o consultor
+  /// que avaliou, ou um ADMIN; o participante já avaliado (Aprovado ou Não
+  /// recomendado — na avaliação ainda na fila, vale o que a linha local diz);
+  /// nunca logo depois do "Confirmar". Uma edição que o servidor recusou não
+  /// reabre: some pelo "Descartar edição" da aba Sincronizar, porque reenviar
+  /// com a mesma revisão de partida seria recusado de novo.
+  bool get canEdit {
+    final local = _local;
+    final waiting = local != null &&
+        (local.syncStatus == LocalSyncStatus.pendingSync ||
+            local.syncStatus == LocalSyncStatus.error);
+    if (justConfirmed || _session?.status != SessionStatus.emAndamento) {
+      return false;
+    }
+    if (waiting) {
+      final refused = local.syncStatus == LocalSyncStatus.error &&
+          SendFailure.editRefusals.contains(local.lastError);
+      return !refused;
+    }
+    final evaluated = _participant?.status == ParticipantStatus.aprovado ||
+        _participant?.status == ParticipantStatus.necessitaReavaliacao;
+    if (!evaluated) return false;
+    final mine = consultantId != null &&
+        _participant?.assessedByConsultantId == consultantId;
+    return isAdmin || mine;
+  }
+
+  /// Abre a edição ([AssessmentRepository.startEdit]): `ready` e a tela abre o
+  /// checklist; `needsInternet` e ela avisa que as faltas precisam ser baixadas.
+  Future<EditStart> startEdit() async {
+    if (_startingEdit) return EditStart.unavailable;
+    _startingEdit = true;
+    notifyListeners();
+    try {
+      return await _assessmentRepository.startEdit(
+        ownerUserId: ownerUserId,
+        trainingParticipantId: participantId,
+        sessionId: sessionId,
+        participantName: _participant?.name,
+      );
+    } catch (_) {
+      return EditStart.unavailable;
+    } finally {
+      _startingEdit = false;
+      notifyListeners();
+    }
   }
 
   Future<void> init() async {

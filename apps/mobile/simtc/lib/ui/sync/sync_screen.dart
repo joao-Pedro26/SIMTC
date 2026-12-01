@@ -528,9 +528,14 @@ class SyncScreen extends StatelessWidget {
     );
     if (!SendFailure.refusals.contains(item.lastError)) return retry;
 
+    final isEdit = item.editedFromRevision != null;
     final discard = _DiscardButton(
+      label: isEdit ? 'Descartar edição' : 'Descartar',
       onPressed: sync.isSending ? null : () => _confirmDiscard(context, sync, item),
     );
+    // Reenviar uma edição que o servidor recusou não muda a resposta: só sobra
+    // o descarte (a fila não a manda de novo sozinha).
+    if (isEdit) return discard;
 
     // Lado a lado só onde os dois cabem com o texto numa linha (o tablet);
     // no celular, "Tentar novamente" quebrava em duas linhas: um embaixo do
@@ -563,11 +568,15 @@ class SyncScreen extends StatelessWidget {
     AssessmentSyncService sync,
     LocalAssessment item,
   ) async {
+    final isEdit = item.editedFromRevision != null;
     final confirmed = await showConfirmDialog(
       context,
-      title: 'Descartar a avaliação?',
-      message: 'A avaliação de ${queueItemTitle(item)} não foi aceita pelo servidor '
-          'e será apagada deste aparelho.',
+      title: isEdit ? 'Descartar a edição?' : 'Descartar a avaliação?',
+      message: isEdit
+          ? 'A edição de ${queueItemTitle(item)} não foi aceita pelo servidor '
+              'e será apagada deste aparelho. Vale a avaliação já enviada.'
+          : 'A avaliação de ${queueItemTitle(item)} não foi aceita pelo servidor '
+              'e será apagada deste aparelho.',
       confirmLabel: 'Descartar',
     );
     if (!confirmed || !context.mounted) return;
@@ -695,9 +704,10 @@ class _AssignmentsScopeState extends State<_AssignmentsScope> {
 /// "Descartar" de um item que o servidor recusou (decisão de 01/10/2026 — não
 /// está no canvas): o formato do "Tentar novamente", em vermelho.
 class _DiscardButton extends StatelessWidget {
-  const _DiscardButton({required this.onPressed});
+  const _DiscardButton({required this.onPressed, this.label = 'Descartar'});
 
   final VoidCallback? onPressed;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -706,7 +716,7 @@ class _DiscardButton extends StatelessWidget {
       child: OutlinedButton.icon(
         onPressed: onPressed,
         icon: const Icon(AppIcons.discard, size: 19),
-        label: const Text('Descartar'),
+        label: Text(label),
         style: OutlinedButton.styleFrom(
           foregroundColor: AppColors.dangerInk,
           disabledForegroundColor: AppColors.textMuted,
