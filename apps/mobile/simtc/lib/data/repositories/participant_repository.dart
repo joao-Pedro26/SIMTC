@@ -11,6 +11,8 @@ import '../services/api/api_client.dart';
 import '../services/api/api_exception.dart';
 import '../services/local/app_database.dart';
 
+enum _WriteOutcome { written, cacheCleared, superseded }
+
 /// Resultado de [ParticipantRepository.assign]: o servidor confirmou, ou a
 /// reserva ficou só no aparelho (sem internet) até a fila enviá-la.
 enum AssignOutcome { confirmed, pendingOffline }
@@ -206,7 +208,9 @@ class ParticipantRepository {
         requestedAt,
         generation,
       );
-      if (!written) {
+      // `superseded`: uma mudança aceita chegou enquanto a escrita esperava a
+      // vez; o cache já tem o depois, e para quem chamou segue como sucesso.
+      if (written == _WriteOutcome.cacheCleared) {
         return Failure(
           Exception('cache apagado durante o download'),
           _refreshFailed,
@@ -224,9 +228,13 @@ class ParticipantRepository {
     }
   }
 
-  /// Devolve `false`, sem gravar nada, se o cache foi apagado depois que o
-  /// download começou ([AppDatabase.cacheGeneration]).
-  Future<bool> _write(
+  /// Não grava nada se o cache foi apagado depois que o download começou
+  /// ([AppDatabase.cacheGeneration]) ou se uma mudança aceita (ex.: reserva
+  /// offline confirmada) foi marcada depois que o GET foi pedido. A segunda
+  /// checagem é refeita aqui, **dentro** da transação: a primeira, em
+  /// [syncSession], roda antes de a escrita esperar a vez no banco, e uma
+  /// confirmação que commita nesse intervalo seria desfeita.
+  Future<_WriteOutcome> _write(
     TrainingSession session,
     List<SessionParticipant> participants,
     List<SessionConsultant>? consultants,
@@ -260,7 +268,11 @@ class ParticipantRepository {
     );
 
     return _db.transaction(() async {
-      if (_db.cacheGeneration != generation) return false;
+      if (_db.cacheGeneration != generation) return _WriteOutcome.cacheCleared;
+      final changedAt = _lastAcceptedChange[session.id];
+      if (changedAt != null && now.isBefore(changedAt)) {
+        return _WriteOutcome.superseded;
+      }
       // `cachedAt` só entra se a linha for nova: é a idade da agenda inteira
       // que a Home mostra offline, e o detalhe de uma sessão não atualiza as
       // outras. No conflito, o `DoUpdate` grava só `fields`.
@@ -303,7 +315,7 @@ class ParticipantRepository {
           consultants.map((c) => c.toCompanion(session.id)),
         );
       }
-      return true;
+      return _WriteOutcome.written;
     });
   }
 
@@ -323,6 +335,9 @@ class ParticipantRepository {
     required String consultantId,
     required String consultantName,
   }) async {
+    // Quem pediu: lido antes da rede, para a reserva e a limpeza não irem para
+    // outro usuário se o login mudar durante a espera.
+    final userId = _currentUserId?.call();
     try {
       await _api.post<Map<String, dynamic>>(
         _assignPath,
@@ -334,6 +349,7 @@ class ParticipantRepository {
       if (error.isNetworkError) {
         final offline = await _reserveOffline(
           participantId,
+          userId: userId,
           consultantId: consultantId,
           consultantName: consultantName,
         );
@@ -349,7 +365,6 @@ class ParticipantRepository {
     }
 
     try {
-      final userId = _currentUserId?.call();
       final row = await (_db.select(_db.participants)
             ..where((t) => t.id.equals(participantId)))
           .getSingleOrNull();
@@ -394,10 +409,10 @@ class ParticipantRepository {
   /// (idempotente).
   Future<Result<AssignOutcome>?> _reserveOffline(
     String participantId, {
+    required String? userId,
     required String consultantId,
     required String consultantName,
   }) async {
-    final userId = _currentUserId?.call();
     if (userId == null) return null;
     try {
       return await _db.transaction<Result<AssignOutcome>?>(() async {
@@ -601,7 +616,8 @@ class ParticipantRepository {
   /// reavaliação.
   ///
   /// Com reserva offline `pending` do usuário logado, é local: apaga a reserva
-  /// e não toca na rede (o servidor nunca soube dela).
+  /// e não toca na rede (ela só existe no aparelho). Se um `assign` com timeout
+  /// chegou ao servidor, o próximo download mostra isso.
   Future<Result<void>> unassign(String participantId) async {
     final userId = _currentUserId?.call();
     if (userId != null) {

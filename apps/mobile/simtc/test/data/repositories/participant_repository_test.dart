@@ -694,7 +694,8 @@ void main() {
 
       expect(
         result,
-        isA<Failure<AssignOutcome>>().having((f) => f.message, 'message', 'Sem conexão'),
+        isA<Failure<AssignOutcome>>()
+            .having((f) => f.message, 'message', 'Sem conexão'),
       );
       final row = await db.select(db.participants).getSingle();
       expect(row.status, 'PENDENTE');
@@ -977,6 +978,34 @@ void main() {
       });
     }
 
+    for (final status in [404, 500]) {
+      test('$status com participante reservável: falha e nada é gravado',
+          () async {
+        await seed();
+        when(() => api.post<Map<String, dynamic>>(assignPath,
+                data: any(named: 'data')))
+            .thenThrow(ApiException(message: 'erro', statusCode: status));
+
+        final result = await assign();
+
+        expect(result, isA<Failure<AssignOutcome>>());
+        expect(await reservations(), isEmpty);
+      });
+    }
+
+    test('watchParticipant mostra a sobreposição da reserva pendente',
+        () async {
+      await seed(status: 'NAO_RECOMENDADO', score: 55);
+      await seedReservation();
+
+      final shown = await repository.watchParticipant('tp-1').first;
+
+      expect(shown!.status, ParticipantStatus.emAvaliacao);
+      expect(shown.isWith('c-1'), isTrue);
+      expect(shown.score, 55);
+      expect(shown.offlinePending, isTrue);
+    });
+
     test('sem rede e sem usuário logado: não há saída offline', () async {
       await seed();
       userId = null;
@@ -1143,6 +1172,27 @@ void main() {
       expect(shown!.status, ParticipantStatus.pendente);
     });
 
+    test('unassign com reserva própria recusada segue para a rede', () async {
+      await seed(status: 'EM_AVALIACAO', assignedConsultantId: 'c-1');
+      await seedReservation(status: OfflineAssignmentStatus.refused);
+      when(() => api.post<Map<String, dynamic>>(unassignPath,
+          data: any(named: 'data'))).thenAnswer(
+        (_) async => Response<Map<String, dynamic>>(
+          requestOptions: RequestOptions(path: unassignPath),
+          statusCode: 201,
+          data: {'unassigned': 1},
+        ),
+      );
+
+      final result = await repository.unassign('tp-1');
+
+      expect(result.isSuccess, isTrue);
+      verify(() => api.post<Map<String, dynamic>>(unassignPath,
+          data: any(named: 'data'))).called(1);
+      expect((await reservations()).single.status,
+          OfflineAssignmentStatus.refused);
+    });
+
     test('unassign sem reserva própria pendente segue para a rede', () async {
       await seed(status: 'EM_AVALIACAO', assignedConsultantId: 'c-1');
       await seedReservation(owner: 'u-2');
@@ -1225,7 +1275,8 @@ void main() {
       final syncing = repository.syncSession('sess-1');
       clock = DateTime(2026, 12, 1, 10, 1);
       // O participante saiu do cache (o GET abaixo é de antes da confirmação).
-      await (db.delete(db.participants)..where((t) => t.id.equals('tp-1'))).go();
+      await (db.delete(db.participants)..where((t) => t.id.equals('tp-1')))
+          .go();
       expect(await repository.confirmOfflineAssignment('tp-1'), isTrue);
       reply.complete(ok(detailJson([participantJson('tp-1')])));
       final result = await syncing;
@@ -1233,6 +1284,36 @@ void main() {
       expect(result.isSuccess, isTrue);
       // Não gravou o GET antigo: a lista continua como estava, sem ele.
       expect(await db.select(db.participants).get(), isEmpty);
+    });
+
+    test(
+        'confirmOfflineAssignment e a resposta de um GET mais antigo no mesmo '
+        'turno: a linha termina em avaliação comigo', () async {
+      await seed();
+      await seedReservation();
+      var clock = DateTime(2026, 12, 1, 10);
+      repository = ParticipantRepository(
+        apiClient: api,
+        database: db,
+        now: () => clock,
+        currentUserId: () => userId,
+      );
+      final reply = Completer<Response<Map<String, dynamic>>>();
+      when(() => api.get<Map<String, dynamic>>(detailPath))
+          .thenAnswer((_) => reply.future);
+
+      final syncing = repository.syncSession('sess-1');
+      clock = DateTime(2026, 12, 1, 10, 1);
+      final confirming = repository.confirmOfflineAssignment('tp-1');
+      reply.complete(ok(detailJson([participantJson('tp-1')])));
+      final result = await syncing;
+      expect(await confirming, isTrue);
+
+      expect(result.isSuccess, isTrue);
+      final raw = await db.select(db.participants).getSingle();
+      expect(raw.status, 'EM_AVALIACAO');
+      expect(raw.assignedConsultantId, 'c-1');
+      expect(await reservations(), isEmpty);
     });
 
     test('refuseOfflineAssignment guarda código e texto; false se não pendente',
@@ -1249,14 +1330,16 @@ void main() {
       final row = (await reservations()).single;
       expect(row.status, OfflineAssignmentStatus.refused);
       expect(row.refusalCode, 'TAKEN');
-      expect(row.refusalMessage, 'Outro consultor ficou com este participante.');
+      expect(
+          row.refusalMessage, 'Outro consultor ficou com este participante.');
 
       final again = await repository.refuseOfflineAssignment('tp-1',
           code: 'OUTRO', message: 'x');
       expect(again, isFalse);
       expect((await reservations()).single.refusalCode, 'TAKEN');
       expect(
-        await repository.refuseOfflineAssignment('tp-9', code: 'A', message: 'x'),
+        await repository.refuseOfflineAssignment('tp-9',
+            code: 'A', message: 'x'),
         isFalse,
       );
     });
@@ -1318,6 +1401,23 @@ void main() {
       assessmentStartTime: '2026-11-20T13:05:00.123Z',
     );
 
+    final full = SessionParticipant(
+      id: 'tp-1',
+      sessionId: 'sess-1',
+      name: 'Carlos',
+      maskedCpf: '187.443.***-**',
+      participationType: ParticipationType.teoricaEPratica,
+      status: ParticipantStatus.necessitaReavaliacao,
+      assignedConsultantId: 'c-antigo',
+      assignedConsultantName: 'Antigo',
+      score: 55,
+      assessedByConsultantId: 'c-9',
+      assessedAt: DateTime(2026, 11, 20, 13, 30),
+      cnhCategory: 'AB',
+      cnhExpiration: '2027-05-10',
+      assessmentStartTime: '2026-11-20T13:05:00.123Z',
+    );
+
     OfflineAssignment reservation({
       String owner = 'u-1',
       OfflineAssignmentStatus status = OfflineAssignmentStatus.pending,
@@ -1335,16 +1435,27 @@ void main() {
       );
     }
 
-    test('reserva pendente do usuário logado vira em avaliação, mantendo o score',
-        () {
-      final shown = overlayOfflineAssignment(base, reservation(), 'u-1');
+    test('reserva pendente do usuário logado vira em avaliação, mantendo '
+        'o resto', () {
+      final shown = overlayOfflineAssignment(full, reservation(), 'u-1');
 
       expect(shown.status, ParticipantStatus.emAvaliacao);
       expect(shown.isWith('c-1'), isTrue);
+      expect(shown.assignedConsultantId, 'c-1');
       expect(shown.assignedConsultantName, 'Carla Souza');
-      expect(shown.score, 55);
-      expect(shown.assessmentStartTime, '2026-11-20T13:05:00.123Z');
       expect(shown.offlinePending, isTrue);
+      // Todo o resto é o do participante original.
+      expect(shown.id, full.id);
+      expect(shown.sessionId, full.sessionId);
+      expect(shown.name, full.name);
+      expect(shown.maskedCpf, full.maskedCpf);
+      expect(shown.participationType, full.participationType);
+      expect(shown.score, 55);
+      expect(shown.assessedByConsultantId, 'c-9');
+      expect(shown.assessedAt, DateTime(2026, 11, 20, 13, 30));
+      expect(shown.cnhCategory, 'AB');
+      expect(shown.cnhExpiration, '2027-05-10');
+      expect(shown.assessmentStartTime, '2026-11-20T13:05:00.123Z');
     });
 
     test('sem reserva, de outro dono, recusada ou sem usuário: não muda nada',
