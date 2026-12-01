@@ -102,6 +102,19 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   /// Largura máxima da observação da nota, no tablet em paisagem.
   static const double commentMaxWidthExpanded = 620;
 
+  /// Itens (id da infração) cuja descrição da nota está aberta. É só
+  /// aparência: fica na tela, não no ViewModel nem no banco. Tudo volta a
+  /// recolhido ao abrir ou fechar uma categoria e ao sair da tela.
+  final Set<String> _openComments = {};
+
+  void _collapseAll() => _openComments.clear();
+
+  void _toggleComment(String infractionId) {
+    setState(() {
+      if (!_openComments.remove(infractionId)) _openComments.add(infractionId);
+    });
+  }
+
   /// Um desatribuir (que espera o backend) ou um descarte no ar: o menu ⋮ e o
   /// "Finalizar avaliação" ficam desabilitados até terminar — outra rota
   /// aberta por cima faria o fechamento do desatribuir fechar a tela errada.
@@ -907,6 +920,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   /// até ele (decisão de 27/09/2026) — o consultor começa sempre pela
   /// primeira infração. Serve também para a volta da tela 1.6.
   void _openCategory(String categoryId) {
+    _collapseAll();
     _viewModel.expandCategory(categoryId);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final header = _openHeaderKey.currentContext;
@@ -929,7 +943,10 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
       color: AppColors.categoryExpandedBg,
       child: InkWell(
         key: _openHeaderKey,
-        onTap: () => _viewModel.toggleCategory(category.id),
+        onTap: () {
+          _collapseAll();
+          _viewModel.toggleCategory(category.id);
+        },
         child: Container(
           padding: _categoryPadding,
           decoration: const BoxDecoration(
@@ -998,7 +1015,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
           _buildNoteButtons(infraction),
           if (comment != null) ...[
             const SizedBox(height: AppSpacing.sm + 2),
-            _NoteComment(comment),
+            _noteComment(infraction, comment),
           ],
           if (_buildObservation(infraction) case final observation?) ...[
             const SizedBox(height: AppSpacing.sm + 2),
@@ -1048,7 +1065,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
                     constraints: BoxConstraints(
                       maxWidth: expanded ? commentMaxWidthExpanded : double.infinity,
                     ),
-                    child: _NoteComment(comment),
+                    child: _noteComment(infraction, comment),
                   ),
                 ],
                 if (_buildObservation(infraction) case final observation?) ...[
@@ -1070,6 +1087,15 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _noteComment(ChecklistInfraction infraction, String comment) {
+    return _NoteComment(
+      key: ValueKey('comment-${infraction.id}'),
+      comment,
+      expanded: _openComments.contains(infraction.id),
+      onToggle: () => _toggleComment(infraction.id),
     );
   }
 
@@ -1114,6 +1140,8 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
       if (!confirmed || !mounted) return;
     }
     await _viewModel.toggleNote(infraction.id, noteId);
+    // Nota nova, descrição nova: volta recolhida.
+    if (mounted) setState(() => _openComments.remove(infraction.id));
   }
 
   Future<void> _editObservation(ChecklistInfraction infraction) async {
@@ -1322,31 +1350,71 @@ class _NoteButton extends StatelessWidget {
   }
 }
 
-/// A observação da nota escolhida, abaixo dos botões (quadro "1b").
+/// A descrição da nota escolhida, abaixo dos botões (quadro "1b"): recolhida
+/// em uma linha, abre e fecha com o toque na caixa inteira (decisão de
+/// 01/12/2026 — não está no canvas): com várias faltas marcadas, a lista
+/// crescia e o consultor rolava demais.
 class _NoteComment extends StatelessWidget {
-  const _NoteComment(this.comment);
+  const _NoteComment(
+    this.comment, {
+    super.key,
+    required this.expanded,
+    required this.onToggle,
+  });
 
   final String comment;
+  final bool expanded;
+  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.sm + 2,
-      ),
-      decoration: BoxDecoration(
+    final align = expanded ? CrossAxisAlignment.start : CrossAxisAlignment.center;
+
+    // O fundo é do `Material`, embaixo do `InkWell`, para a ondulação do
+    // toque aparecer.
+    return Semantics(
+      button: true,
+      expanded: expanded,
+      child: Material(
         color: AppColors.warningBg,
-        border: Border.all(color: AppColors.warningBorder),
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(AppIcons.notes, size: 16, color: AppColors.warningInk),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(child: Text(comment, style: AppTypography.noteComment)),
-        ],
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: AppColors.warningBorder),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onToggle,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: AppSpacing.touchTarget),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm + 2,
+              ),
+              child: Row(
+                crossAxisAlignment: align,
+                children: [
+                  const Icon(AppIcons.notes, size: 16, color: AppColors.warningInk),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      comment,
+                      style: AppTypography.noteComment,
+                      maxLines: expanded ? null : 1,
+                      overflow: expanded ? TextOverflow.clip : TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Icon(
+                    expanded ? AppIcons.expandLess : AppIcons.expandMore,
+                    size: 22,
+                    color: AppColors.warningInk,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

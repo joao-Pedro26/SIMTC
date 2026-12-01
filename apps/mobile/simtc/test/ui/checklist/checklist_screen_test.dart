@@ -23,6 +23,7 @@ import 'package:simtc/ui/checklist/checklist_screen.dart';
 import 'package:simtc/ui/core/form_factor.dart';
 import 'package:simtc/ui/core/theme/app_colors.dart';
 import 'package:simtc/ui/core/theme/app_icons.dart';
+import 'package:simtc/ui/core/theme/app_spacing.dart';
 import 'package:simtc/ui/core/widgets/app_buttons.dart';
 import 'package:simtc/ui/core/widgets/inline_notice.dart';
 import 'package:simtc/ui/result/result_screen.dart';
@@ -527,6 +528,56 @@ void main() {
           findsNothing);
       expect(find.text('Iniciar avaliação'), findsOneWidget);
     });
+  });
+
+  int? commentLines(WidgetTester tester) =>
+      tester.widget<Text>(find.text(pmComment)).maxLines;
+  final commentBox = find.byKey(const ValueKey('comment-inf-1'));
+
+  Future<void> tapAndSettle(WidgetTester tester, Finder finder) async {
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a descrição da nota começa recolhida e abre e fecha no toque',
+      (tester) async {
+    await pumpScreen(tester);
+    await tapAndSettle(tester, find.text('PM'));
+
+    expect(commentLines(tester), 1);
+    expect(tester.getSize(commentBox).height, AppSpacing.touchTarget);
+    expect(tester.getSemantics(commentBox),
+        isSemantics(isButton: true, hasExpandedState: true, isExpanded: false));
+
+    await tapAndSettle(tester, commentBox);
+    expect(commentLines(tester), isNull);
+    expect(tester.getSemantics(commentBox), isSemantics(isExpanded: true));
+
+    await tapAndSettle(tester, commentBox);
+    expect(commentLines(tester), 1);
+  });
+
+  testWidgets('trocar a nota recolhe a descrição, mesmo voltando à anterior',
+      (tester) async {
+    await pumpScreen(tester);
+    await tapAndSettle(tester, find.text('PM'));
+    await tapAndSettle(tester, commentBox);
+
+    await tapAndSettle(tester, find.text('B'));
+    await tapAndSettle(tester, find.text('PM'));
+
+    expect(commentLines(tester), 1);
+  });
+
+  testWidgets('fechar e reabrir a categoria recolhe a descrição', (tester) async {
+    await pumpScreen(tester);
+    await tapAndSettle(tester, find.text('PM'));
+    await tapAndSettle(tester, commentBox);
+
+    await tapAndSettle(tester, find.text('Controle do Veículo'));
+    await tapAndSettle(tester, find.text('Controle do Veículo'));
+
+    expect(commentLines(tester), 1);
   });
 
   testWidgets(
@@ -1542,7 +1593,7 @@ void main() {
       await tester.tap(find.text('PM'));
       await tester.pumpAndSettle();
 
-      final comment = find.ancestor(of: find.text(pmComment), matching: find.byType(Container)).first;
+      final comment = find.byKey(const ValueKey('comment-inf-1'));
       expect(tester.getSize(comment).width, 620);
       expect(tester.getTopLeft(comment).dy,
           greaterThan(tester.getBottomLeft(find.text('Excesso de velocidade')).dy));
@@ -1784,6 +1835,14 @@ void main() {
         await tester.tap(find.text('Texto antigo'));
         await tester.pumpAndSettle();
         expect(find.text('Observação — item 1'), findsNothing);
+      });
+
+      testWidgets('avaliação confirmada: a descrição ainda abre', (tester) async {
+        await pumpObs(tester, marked: 'note-pm', confirmed: true);
+        expect(tester.widget<Text>(find.text(pmComment)).maxLines, 1);
+        await tester.tap(find.text(pmComment));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Text>(find.text(pmComment)).maxLines, isNull);
       });
 
       testWidgets('avaliação confirmada sem observação: nem o botão', (tester) async {
