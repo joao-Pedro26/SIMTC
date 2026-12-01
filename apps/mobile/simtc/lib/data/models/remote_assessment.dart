@@ -9,7 +9,15 @@ class RemoteAssessment {
     required this.items,
     this.endTime,
     this.score,
+    this.id,
+    this.revision,
   });
+
+  /// `PracticalAssessment.id` e `revision` no servidor: a edição de uma
+  /// avaliação concluída (01/12/2026) precisa dos dois. Nulos num servidor
+  /// que ainda não manda a revisão.
+  final String? id;
+  final int? revision;
 
   final DateTime startTime;
   final DateTime? endTime;
@@ -30,6 +38,8 @@ class RemoteAssessment {
 
     final items = json['items'];
     return RemoteAssessment(
+      id: json['id'] as String?,
+      revision: (json['revision'] as num?)?.toInt(),
       startTime: start,
       endTime: DateTime.tryParse(json['endTime'] as String? ?? ''),
       score: (json['score'] as num?)?.toDouble(),

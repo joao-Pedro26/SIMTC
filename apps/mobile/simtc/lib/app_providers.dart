@@ -93,7 +93,10 @@ class AppDependencies {
       apiClient: apiClient,
       database: database,
     );
-    final assessmentRepository = AssessmentRepository(database: database);
+    final assessmentRepository = AssessmentRepository(
+      database: database,
+      fetchRemoteAssessment: participantRepository.fetchAssessment,
+    );
     final connectivityService = ConnectivityService();
     final assessmentSyncService = AssessmentSyncService(
       apiClient: apiClient,

@@ -1,9 +1,12 @@
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
+import '../models/remote_assessment.dart';
 import '../models/session_participant.dart';
 import '../models/training_session.dart';
+import '../services/api/api_exception.dart';
 import '../services/local/app_database.dart';
+import '../../utils/result.dart';
 
 /// Tamanho máximo da observação do instrutor numa falta. Espelha
 /// `ASSESSMENT_OBSERVATION_MAX_LENGTH` do `@simtc/shared-types`.
@@ -22,6 +25,21 @@ class EvaluationInProgressException implements Exception {
       'EvaluationInProgressException(em andamento: $trainingParticipantId)';
 }
 
+/// Como terminou o [AssessmentRepository.startEdit].
+enum EditStart {
+  /// A linha de edição está aberta (um `draft`): o checklist abre com as faltas.
+  ready,
+
+  /// As faltas do servidor não estão no aparelho e baixá-las precisa de
+  /// internet (sem rede, ou o tempo esgotou).
+  needsInternet,
+
+  /// Não dá para abrir a edição agora: a avaliação de outro usuário deste
+  /// aparelho ainda espera o envio (não se apaga), o servidor não tem a
+  /// avaliação ou não mandou o id e a revisão dela, ou deu erro que não é de rede.
+  unavailable,
+}
+
 /// A avaliação prática feita no aparelho: o rascunho do checklist (Fase 4) e
 /// a fila de envio (Fase 5A).
 ///
@@ -29,9 +47,19 @@ class EvaluationInProgressException implements Exception {
 /// `AssessmentSyncService`, que usa os métodos da fila daqui para ler o que
 /// enviar e gravar o resultado de cada envio.
 class AssessmentRepository {
-  AssessmentRepository({required AppDatabase database}) : _db = database;
+  AssessmentRepository({
+    required AppDatabase database,
+    Future<Result<RemoteAssessment?>> Function(String participantId)?
+        fetchRemoteAssessment,
+  })  : _db = database,
+        _fetchRemote = fetchRemoteAssessment;
 
   final AppDatabase _db;
+
+  /// A leitura `GET /practical-assessments/by-participant/:id`, de onde a
+  /// edição baixa as faltas do servidor ([startEdit]). Nula: não baixa.
+  final Future<Result<RemoteAssessment?>> Function(String participantId)?
+      _fetchRemote;
   static const Uuid _uuid = Uuid();
 
   /// Situações de quem já confirmou e espera o backend aceitar.
@@ -244,6 +272,147 @@ class AssessmentRepository {
               t.ownerUserId.equals(ownerUserId) &
               t.status.equalsValue(OfflineAssignmentStatus.refused)))
         .go();
+  }
+
+  /// "Editar avaliação" do Resultado (01/12/2026): deixa aberta, como um
+  /// `draft` do dono, a linha local de uma avaliação que o servidor já aceitou
+  /// (ou que está na fila), para o checklist corrigir as faltas.
+  ///
+  /// - Linha na fila (`pendingSync`/`error`) do dono: volta a `draft`, com o
+  ///   `editedFromRevision` como estava (nulo segue como avaliação normal).
+  /// - Linha `synced` do dono cujo id e revisão são os mesmos que o cache de
+  ///   participantes viu do servidor: vira `draft` com
+  ///   `editedFromRevision = syncedRevision`.
+  /// - Qualquer outro caso (sem linha, sem ids, revisão do cache diferente da
+  ///   que o aparelho tem, linha de outro dono): baixa as faltas do servidor
+  ///   e cria a linha, substituindo a antiga. Precisa de internet.
+  ///
+  /// A fila não enviada de OUTRO usuário nunca é apagada: [EditStart.unavailable].
+  Future<EditStart> startEdit({
+    required String ownerUserId,
+    required String trainingParticipantId,
+    required String sessionId,
+    required String? participantName,
+  }) async {
+    final existing = await findByParticipant(trainingParticipantId);
+    final mine = existing != null &&
+        (existing.ownerUserId == null || existing.ownerUserId == ownerUserId);
+
+    if (mine) {
+      switch (existing.syncStatus) {
+        case LocalSyncStatus.draft:
+          return EditStart.ready;
+        case LocalSyncStatus.pendingSync || LocalSyncStatus.error:
+          await (_db.update(_db.localAssessments)
+                ..where((t) => t.id.equals(existing.id)))
+              .write(LocalAssessmentsCompanion(
+            syncStatus: const Value(LocalSyncStatus.draft),
+            ownerUserId: Value(ownerUserId),
+            updatedAt: Value(DateTime.now()),
+          ));
+          return EditStart.ready;
+        case LocalSyncStatus.synced:
+          final participant = await (_db.select(_db.participants)
+                ..where((t) => t.id.equals(trainingParticipantId)))
+              .getSingleOrNull();
+          final remoteId = existing.remoteAssessmentId;
+          final revision = existing.syncedRevision;
+          if (remoteId != null &&
+              revision != null &&
+              participant?.assessmentId == remoteId &&
+              participant?.assessmentRevision == revision) {
+            await (_db.update(_db.localAssessments)
+                  ..where((t) => t.id.equals(existing.id)))
+                .write(LocalAssessmentsCompanion(
+              syncStatus: const Value(LocalSyncStatus.draft),
+              ownerUserId: Value(ownerUserId),
+              editedFromRevision: Value(revision),
+              updatedAt: Value(DateTime.now()),
+            ));
+            return EditStart.ready;
+          }
+      }
+    } else if (existing != null &&
+        (existing.syncStatus == LocalSyncStatus.pendingSync ||
+            existing.syncStatus == LocalSyncStatus.error)) {
+      return EditStart.unavailable;
+    }
+
+    return _downloadEdit(
+      existingId: existing?.id,
+      ownerUserId: ownerUserId,
+      trainingParticipantId: trainingParticipantId,
+      sessionId: sessionId,
+      participantName: participantName,
+    );
+  }
+
+  /// Baixa a avaliação do servidor e a grava como linha de edição, no lugar
+  /// da linha antiga do participante.
+  Future<EditStart> _downloadEdit({
+    required String? existingId,
+    required String ownerUserId,
+    required String trainingParticipantId,
+    required String sessionId,
+    required String? participantName,
+  }) async {
+    final fetch = _fetchRemote;
+    if (fetch == null) return EditStart.needsInternet;
+
+    final result = await fetch(trainingParticipantId);
+    if (result is Failure<RemoteAssessment?>) {
+      final error = result.exception;
+      return error is ApiException && error.isNetworkError
+          ? EditStart.needsInternet
+          : EditStart.unavailable;
+    }
+    final remote = result.dataOrNull;
+    final remoteId = remote?.id;
+    final revision = remote?.revision;
+    if (remote == null || remoteId == null || revision == null) {
+      return EditStart.unavailable;
+    }
+
+    final session = await (_db.select(_db.sessions)
+          ..where((t) => t.id.equals(sessionId)))
+        .getSingleOrNull();
+    final now = DateTime.now();
+    final id = _uuid.v4();
+    await _db.transaction(() async {
+      if (existingId != null) await _delete(existingId);
+      await _db.into(_db.localAssessments).insert(
+            LocalAssessmentsCompanion.insert(
+              id: id,
+              trainingParticipantId: trainingParticipantId,
+              sessionId: sessionId,
+              date: session?.date ?? DateTime(now.year, now.month, now.day),
+              startTime: remote.startTime,
+              endTime: Value(remote.endTime),
+              syncStatus: LocalSyncStatus.draft,
+              createdAt: now,
+              updatedAt: now,
+              ownerUserId: Value(ownerUserId),
+              participantName: Value(participantName),
+              score: Value(remote.score),
+              remoteAssessmentId: Value(remoteId),
+              syncedRevision: Value(revision),
+              editedFromRevision: Value(revision),
+            ),
+          );
+      for (final item in remote.items) {
+        await _db.into(_db.localAssessmentItems).insert(
+              LocalAssessmentItemsCompanion.insert(
+                id: _uuid.v4(),
+                localAssessmentId: id,
+                infractionId: item.infractionId,
+                infractionNoteId: item.infractionNoteId,
+                updatedAt: now,
+                observation: Value(item.observation),
+              ),
+            );
+      }
+    });
+    return EditStart.ready;
   }
 
   /// Ver [findCurrent]: avaliação já enviada, ou rascunho de outro consultor.

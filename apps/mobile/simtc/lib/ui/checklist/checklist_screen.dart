@@ -388,9 +388,11 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
           },
           itemBuilder: (context) => [
             if (_viewModel.canDiscard)
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: _MenuAction.discard,
-                child: Text('Descartar avaliação'),
+                child: Text(
+                  _viewModel.isEditing ? 'Descartar edição' : 'Descartar avaliação',
+                ),
               ),
             if (_viewModel.canUnassign)
               PopupMenuItem(
@@ -442,6 +444,18 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   }
 
   Future<void> _confirmDiscard() async {
+    if (_viewModel.isEditing) {
+      final confirmed = await showConfirmDialog(
+        context,
+        title: 'Descartar a edição?',
+        message: 'As alterações serão apagadas e vale a avaliação enviada.',
+        confirmLabel: 'Descartar',
+      );
+      if (!confirmed || !mounted) return;
+      await _viewModel.discard();
+      if (mounted) setState(_collapseAll);
+      return;
+    }
     final name = _viewModel.participant?.name;
     // "de Ana Paula Ribeiro" ou, sem o nome no aparelho, "deste participante".
     final whose = name == null ? 'deste participante' : 'de $name';
@@ -633,6 +647,20 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
             child: const InlineNotice(
               icon: AppIcons.finish,
               message: 'Avaliação confirmada — não pode mais ser alterada.',
+            ),
+          ),
+        // Edição de avaliação concluída (01/12/2026): o consultor sabe que
+        // mexe numa avaliação já enviada, e que o que foi gerado se refaz.
+        if (_viewModel.isEditing)
+          Padding(
+            key: const Key('checklist-editing-notice'),
+            padding: tablet
+                ? EdgeInsets.fromLTRB(inset, AppSpacing.md, inset, AppSpacing.md)
+                : EdgeInsets.fromLTRB(inset, 0, inset, AppSpacing.md),
+            child: const InlineNotice(
+              icon: AppIcons.edit,
+              message: 'Editando avaliação enviada. O relatório e o certificado '
+                  'serão gerados de novo.',
             ),
           ),
         // No celular, o aviso fica no rodapé, acima do botão.

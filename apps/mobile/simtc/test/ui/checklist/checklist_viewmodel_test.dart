@@ -1596,4 +1596,110 @@ void main() {
     // "used after being disposed" e esta escrita terminaria com erro.
     await expectLater(pending, completes);
   });
+
+  // Edição de avaliação concluída (01/12/2026): a avaliação já enviada é
+  // reaberta pelo Resultado e o checklist abre em modo de edição.
+  group('edição de avaliação concluída', () {
+    /// O participante já avaliado (APROVADO, sem reserva) e a linha de edição
+    /// aberta como o `startEdit` a deixa: um draft com `editedFromRevision`.
+    Future<LocalAssessment> seedEditDraft({int known = 4}) async {
+      await seedParticipant(status: 'APROVADO');
+      await seedCatalog();
+      final draft = await assessmentRepository.openDraft(
+        trainingParticipantId: 'tp-1',
+        sessionId: 'sess-1',
+        ownerUserId: 'user-1',
+        consultantId: 'c-eu',
+      );
+      await assessmentRepository.mark(
+        localAssessmentId: draft.id,
+        infractionId: 'inf-1',
+        infractionNoteId: 'note-pm',
+      );
+      await (db.update(db.localAssessments)..where((t) => t.id.equals(draft.id)))
+          .write(LocalAssessmentsCompanion(
+        editedFromRevision: Value(known),
+        remoteAssessmentId: const Value('pa-1'),
+        syncedRevision: Value(known),
+      ));
+      return draft;
+    }
+
+    test(
+        'em edição, o participante APROVADO não é "liberado" e as marcações valem',
+        () async {
+      await seedEditDraft();
+      final vm = buildViewModel();
+      addTearDown(vm.dispose);
+
+      await vm.init();
+
+      expect(vm.isEditing, isTrue);
+      expect(vm.isStarted, isTrue);
+      expect(vm.isResumable, isFalse,
+          reason: 'abre direto no checklist, sem o "Continuar avaliação"');
+      expect(vm.isReleased, isFalse);
+      expect(vm.isWithMe, isTrue);
+      expect(vm.sections.single.infractions.single.selectedNoteId, 'note-pm');
+
+      await vm.toggleNote('inf-1', 'note-m');
+
+      expect(vm.sections.single.infractions.single.selectedNoteId, 'note-m');
+      expect(vm.saveFailed, isFalse);
+      expect(vm.message, isNull);
+    });
+
+    test('uma avaliação normal não é edição', () async {
+      await seedParticipant();
+      await seedCatalog();
+      final vm = buildViewModel();
+      addTearDown(vm.dispose);
+      await vm.init();
+      await vm.start();
+
+      expect(vm.isEditing, isFalse);
+    });
+
+    test('em edição não há Desatribuir', () async {
+      await seedEditDraft();
+      final vm = buildViewModel();
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      expect(vm.canUnassign, isFalse);
+      expect(await vm.unassign(), isFalse);
+      verifyNever(() => api.post<Map<String, dynamic>>(any(), data: any(named: 'data')));
+    });
+
+    test('descartar edição apaga a linha local', () async {
+      await seedEditDraft();
+      final vm = buildViewModel();
+      addTearDown(vm.dispose);
+      await vm.init();
+      expect(vm.canDiscard, isTrue);
+
+      await vm.discard();
+
+      expect(vm.isStarted, isFalse);
+      expect(vm.isEditing, isFalse);
+      expect(await db.select(db.localAssessments).get(), isEmpty);
+      expect(await db.select(db.localAssessmentItems).get(), isEmpty);
+    });
+
+    test('a edição já confirmada (na fila) segue sendo edição, só leitura', () async {
+      final draft = await seedEditDraft();
+      await assessmentRepository.confirm(draft.id, participantName: 'P', score: 90);
+      final vm = buildViewModel();
+      addTearDown(vm.dispose);
+
+      await vm.init();
+
+      expect(vm.isEditing, isTrue);
+      expect(vm.isConfirmed, isTrue);
+      expect(vm.canDiscard, isFalse);
+      await vm.toggleNote('inf-1', 'note-m');
+      expect(vm.sections.single.infractions.single.selectedNoteId, 'note-pm');
+    });
+  });
+
 }

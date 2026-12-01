@@ -2032,4 +2032,114 @@ void main() {
       });
     });
   }
+
+  // Edição de avaliação concluída (01/12/2026).
+  group('em modo de edição', () {
+    Future<void> startEditing({int known = 4}) async {
+      await (db.update(db.participants)..where((t) => t.id.equals('tp-1')))
+          .write(const ParticipantsCompanion(status: Value('APROVADO')));
+      final draft = await assessmentRepository.openDraft(
+        trainingParticipantId: 'tp-1',
+        sessionId: 'sess-1',
+        ownerUserId: 'user-1',
+        consultantId: 'c-eu',
+      );
+      await assessmentRepository.mark(
+        localAssessmentId: draft.id,
+        infractionId: 'inf-1',
+        infractionNoteId: 'note-pm',
+      );
+      await (db.update(db.localAssessments)..where((t) => t.id.equals(draft.id)))
+          .write(LocalAssessmentsCompanion(
+        editedFromRevision: Value(known),
+        remoteAssessmentId: const Value('pa-1'),
+        syncedRevision: Value(known),
+      ));
+    }
+
+    testWidgets('o aviso "Editando avaliação enviada" aparece, com a nota do relatório e do certificado',
+        (tester) async {
+      await startEditing();
+      await pumpScreen(tester, started: false);
+
+      expect(find.textContaining('Editando avaliação enviada'), findsOneWidget);
+      expect(find.textContaining('O relatório e o certificado serão gerados de novo'),
+          findsOneWidget);
+      expect(find.text('Iniciar avaliação'), findsNothing);
+      expect(find.text('Continuar avaliação'), findsNothing);
+      expect(find.text(pmComment), findsOneWidget, reason: 'as faltas do servidor aparecem');
+    });
+
+    testWidgets('uma avaliação normal não mostra o aviso', (tester) async {
+      await pumpScreen(tester);
+
+      expect(find.textContaining('Editando avaliação enviada'), findsNothing);
+    });
+
+    testWidgets('marcar e desmarcar funciona como no rascunho', (tester) async {
+      await startEditing();
+      await pumpScreen(tester, started: false);
+
+      await tester.tap(find.text('M'));
+      await tester.pumpAndSettle();
+      final item = await db.select(db.localAssessmentItems).getSingle();
+      expect(item.infractionNoteId, 'note-m');
+
+      await tester.tap(find.text('M'));
+      await tester.pumpAndSettle();
+      expect(await db.select(db.localAssessmentItems).get(), isEmpty);
+      expect(find.textContaining('Editando avaliação enviada'), findsOneWidget);
+    });
+
+    testWidgets('o menu ⋮ só oferece descartar a edição, com a confirmação própria',
+        (tester) async {
+      await startEditing();
+      await pumpScreen(tester, started: false);
+
+      await tester.tap(find.byKey(const Key('checklist-menu')));
+      await tester.pumpAndSettle();
+      expect(find.text('Desatribuir participante'), findsNothing);
+      expect(find.text('Descartar avaliação'), findsNothing);
+      await tester.tap(find.text('Descartar edição'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Descartar a edição?'), findsOneWidget);
+      expect(find.text('As alterações serão apagadas e vale a avaliação enviada.'),
+          findsOneWidget);
+
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(await db.select(db.localAssessments).get(), hasLength(1));
+
+      await tester.tap(find.byKey(const Key('checklist-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Descartar edição'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Descartar'));
+      await tester.pumpAndSettle();
+
+      expect(await db.select(db.localAssessments).get(), isEmpty);
+    });
+
+    testWidgets(
+        'finalizar leva à conferência e confirmar põe na fila como edição '
+        '(editedFromRevision preservado)', (tester) async {
+      await startEditing(known: 4);
+      await pumpOverOrigin(tester, started: false);
+
+      await tester.tap(find.text('M'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finalizar avaliação'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SummaryScreen), findsOneWidget);
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+
+      final row = await db.select(db.localAssessments).getSingle();
+      expect(row.syncStatus, LocalSyncStatus.pendingSync);
+      expect(row.editedFromRevision, 4);
+      expect(row.remoteAssessmentId, 'pa-1');
+    });
+  });
+
 }

@@ -4,8 +4,11 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:simtc/data/models/remote_assessment.dart';
 import 'package:simtc/data/repositories/assessment_repository.dart';
+import 'package:simtc/data/services/api/api_exception.dart';
 import 'package:simtc/data/services/local/app_database.dart';
+import 'package:simtc/utils/result.dart';
 
 void main() {
   late AppDatabase db;
@@ -1594,6 +1597,343 @@ void main() {
           {'infractionNoteId': 'note-m', 'observation': 'Parou'},
         ],
       });
+    });
+  });
+
+
+  group('startEdit (01/12/2026)', () {
+    final remote = RemoteAssessment(
+      id: 'pa-1',
+      revision: 4,
+      startTime: DateTime.utc(2026, 9, 29, 11),
+      endTime: DateTime.utc(2026, 9, 29, 12),
+      score: 80,
+      items: const [
+        RemoteAssessmentItem(
+          infractionNoteId: 'note-m',
+          noteType: 'M',
+          deduction: 3,
+          infractionId: 'inf-1',
+          infractionDescription: 'Cinto',
+          infractionOrder: 1,
+          categoryId: 'cat-1',
+          categoryCode: 'A',
+          categoryName: 'Antes',
+          categoryOrder: 1,
+          observation: 'Parou fora da faixa',
+        ),
+        RemoteAssessmentItem(
+          infractionNoteId: 'note-b',
+          noteType: 'B',
+          deduction: 1,
+          infractionId: 'inf-2',
+          infractionDescription: 'Espelho',
+          infractionOrder: 2,
+          categoryId: 'cat-1',
+          categoryCode: 'A',
+          categoryName: 'Antes',
+          categoryOrder: 1,
+        ),
+      ],
+    );
+
+    late List<String> fetched;
+
+    /// O repositório com a leitura `by-participant` simulada.
+    AssessmentRepository withRemote(Result<RemoteAssessment?> Function() result) {
+      fetched = [];
+      return AssessmentRepository(
+        database: db,
+        fetchRemoteAssessment: (participantId) async {
+          fetched.add(participantId);
+          return result();
+        },
+      );
+    }
+
+    Future<void> seedCached(
+      String id, {
+      String? assessmentId,
+      int? revision,
+      String status = 'APROVADO',
+    }) {
+      return db.into(db.participants).insert(
+            ParticipantsCompanion.insert(
+              id: id,
+              sessionId: 'sess-1',
+              name: 'Participante $id',
+              cpf: '042.118.***-**',
+              participationType: 'TEORICA_E_PRATICA',
+              status: status,
+              assessmentId: Value(assessmentId),
+              assessmentRevision: Value(revision),
+              cachedAt: DateTime(2026, 9, 12, 8),
+            ),
+          );
+    }
+
+    Future<EditStart> startEdit(
+      AssessmentRepository repo, {
+      String participant = 'tp-1',
+      String owner = 'user-1',
+    }) {
+      return repo.startEdit(
+        ownerUserId: owner,
+        trainingParticipantId: participant,
+        sessionId: 'sess-1',
+        participantName: 'Participante $participant',
+      );
+    }
+
+    /// Uma avaliação já enviada e aceita, como o sync a deixa.
+    Future<LocalAssessment> syncedRow(
+      String participantId, {
+      String owner = 'user-1',
+      String? remoteId = 'pa-1',
+      int? revision = 4,
+    }) async {
+      final a = await insertDraft(participantId, owner: owner);
+      await repository.confirm(a.id, participantName: 'P', score: 80);
+      await repository.saveSendResults(
+        {a.id: null},
+        at: DateTime(2026, 9, 29, 9),
+        accepted: remoteId == null
+            ? const {}
+            : {a.id: (assessmentId: remoteId, revision: revision!)},
+      );
+      return row(a.id);
+    }
+
+    setUp(() async {
+      await seedSession(date: DateTime(2026, 9, 29));
+    });
+
+    test('avaliação na fila (pendingSync) vira draft sem mexer em editedFromRevision',
+        () async {
+      final a = await insertDraft('tp-1');
+      await repository.confirm(a.id, participantName: 'P', score: 80);
+
+      final result = await startEdit(repository);
+
+      expect(result, EditStart.ready);
+      final saved = await row(a.id);
+      expect(saved.syncStatus, LocalSyncStatus.draft);
+      expect(saved.editedFromRevision, isNull,
+          reason: 'nula continua nula: segue como avaliação normal');
+    });
+
+    test('edição na fila (error) volta a draft mantendo a revisão de partida',
+        () async {
+      final a = await insertDraft('tp-1');
+      await repository.confirm(a.id, participantName: 'P', score: 80);
+      await write(a.id,
+          const LocalAssessmentsCompanion(editedFromRevision: Value(3)));
+      await repository.saveSendResults({a.id: 'sem conexão'},
+          at: DateTime(2026, 9, 29, 9));
+
+      final result = await startEdit(repository);
+
+      expect(result, EditStart.ready);
+      final saved = await row(a.id);
+      expect(saved.syncStatus, LocalSyncStatus.draft);
+      expect(saved.editedFromRevision, 3);
+    });
+
+    test('synced com ids iguais ao cache vira draft com editedFromRevision = syncedRevision',
+        () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      final a = await syncedRow('tp-1', remoteId: 'pa-1', revision: 4);
+      final repo = withRemote(() => throw StateError('não devia baixar'));
+
+      final result = await startEdit(repo);
+
+      expect(result, EditStart.ready);
+      expect(fetched, isEmpty);
+      final saved = await row(a.id);
+      expect(saved.syncStatus, LocalSyncStatus.draft);
+      expect(saved.editedFromRevision, 4);
+      expect(saved.id, a.id, reason: 'a linha e as marcações são as mesmas');
+    });
+
+    test('ids ausentes e sem internet: needsInternet, e a linha fica como está',
+        () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      final a = await syncedRow('tp-1', remoteId: null);
+      final repo = withRemote(() => const Failure<RemoteAssessment?>(
+          ApiException(message: 'Sem conexão', isNetworkError: true)));
+
+      final result = await startEdit(repo);
+
+      expect(result, EditStart.needsInternet);
+      expect((await row(a.id)).syncStatus, LocalSyncStatus.synced);
+    });
+
+    test('ids ausentes e com internet: baixa e a revisão baixada vira a de partida',
+        () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      final old = await syncedRow('tp-1', remoteId: null);
+      final repo = withRemote(() => Success(remote));
+
+      final result = await startEdit(repo);
+
+      expect(result, EditStart.ready);
+      expect(fetched, ['tp-1']);
+      final saved = await repository.findByParticipant('tp-1');
+      expect(saved!.id, isNot(old.id), reason: 'a linha antiga é substituída');
+      expect(saved.syncStatus, LocalSyncStatus.draft);
+      expect(saved.remoteAssessmentId, 'pa-1');
+      expect(saved.syncedRevision, 4);
+      expect(saved.editedFromRevision, 4);
+      expect(saved.ownerUserId, 'user-1');
+      expect(saved.sessionId, 'sess-1');
+      expect(saved.participantName, 'Participante tp-1');
+      expect(saved.score, 80);
+    });
+
+    test('sem linha local, com internet: baixa e cria a linha de edição',
+        () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      final repo = withRemote(() => Success(remote));
+
+      expect(await startEdit(repo), EditStart.ready);
+
+      final saved = await repository.findByParticipant('tp-1');
+      expect(saved!.editedFromRevision, 4);
+    });
+
+    test('revisão do cache mais nova que syncedRevision baixa de novo e usa a revisão baixada',
+        () async {
+      // O admin corrigiu as faltas pelo painel depois do envio daqui.
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 5);
+      await syncedRow('tp-1', remoteId: 'pa-1', revision: 4);
+      final repo = withRemote(() => Success(RemoteAssessment(
+            id: 'pa-1',
+            revision: 5,
+            startTime: remote.startTime,
+            score: 60,
+            items: const [],
+          )));
+
+      final result = await startEdit(repo);
+
+      expect(result, EditStart.ready);
+      expect(fetched, ['tp-1']);
+      final saved = await repository.findByParticipant('tp-1');
+      expect(saved!.editedFromRevision, 5);
+      expect(saved.syncedRevision, 5);
+      expect(await repository.loadItems(saved.id), isEmpty,
+          reason: 'valem as faltas do servidor, não as antigas daqui');
+    });
+
+    test('avaliação de outro dono: baixa de novo e a linha passa a ser do dono atual',
+        () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      final theirs = await syncedRow('tp-1', owner: 'user-2');
+      final repo = withRemote(() => Success(remote));
+
+      final result = await startEdit(repo, owner: 'user-1');
+
+      expect(result, EditStart.ready);
+      final saved = await repository.findByParticipant('tp-1');
+      expect(saved!.id, isNot(theirs.id));
+      expect(saved.ownerUserId, 'user-1');
+    });
+
+    test('fila não enviada de outro dono nunca é apagada: unavailable', () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      final theirs = await insertDraft('tp-1', owner: 'user-2');
+      await repository.confirm(theirs.id, participantName: 'P', score: 80);
+      final repo = withRemote(() => Success(remote));
+
+      final result = await startEdit(repo, owner: 'user-1');
+
+      expect(result, EditStart.unavailable);
+      expect(fetched, isEmpty);
+      expect((await row(theirs.id)).syncStatus, LocalSyncStatus.pendingSync);
+    });
+
+    test('baixado grava as faltas do servidor como itens locais', () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      final repo = withRemote(() => Success(remote));
+
+      await startEdit(repo);
+
+      final saved = await repository.findByParticipant('tp-1');
+      final items = await repository.loadItems(saved!.id);
+      expect(
+        {
+          for (final i in items)
+            i.infractionId: (i.infractionNoteId, i.observation),
+        },
+        {
+          'inf-1': ('note-m', 'Parou fora da faixa'),
+          'inf-2': ('note-b', null),
+        },
+      );
+    });
+
+    test('o servidor sem avaliação, ou sem id e revisão, é unavailable e nada é gravado',
+        () async {
+      await seedCached('tp-1');
+      var calls = 0;
+      final none = withRemote(() {
+        calls++;
+        return const Success<RemoteAssessment?>(null);
+      });
+      expect(await startEdit(none), EditStart.unavailable);
+
+      final noIds = withRemote(() => Success(RemoteAssessment(
+            startTime: remote.startTime,
+            items: const [],
+          )));
+      expect(await startEdit(noIds), EditStart.unavailable);
+
+      expect(calls, 1);
+      expect(await repository.findByParticipant('tp-1'), isNull);
+    });
+
+    test('erro do servidor que não é de rede é unavailable; de rede é needsInternet',
+        () async {
+      await seedCached('tp-1');
+      final server = withRemote(() => const Failure<RemoteAssessment?>(
+          ApiException(message: 'erro', statusCode: 500)));
+      expect(await startEdit(server), EditStart.unavailable);
+
+      final network = withRemote(() => const Failure<RemoteAssessment?>(
+          ApiException(message: 'rede', isNetworkError: true, isTimeout: true)));
+      expect(await startEdit(network), EditStart.needsInternet);
+    });
+
+    test('sem a leitura remota configurada, baixar não é possível', () async {
+      await seedCached('tp-1');
+
+      expect(await startEdit(repository), EditStart.needsInternet);
+    });
+
+    test('findCurrent devolve a linha de edição já aberta (é um draft)', () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      final a = await syncedRow('tp-1', remoteId: 'pa-1', revision: 4);
+      await startEdit(withRemote(() => throw StateError('x')));
+
+      final current = await repository.findCurrent(
+          trainingParticipantId: 'tp-1', ownerUserId: 'user-1');
+
+      expect(current!.id, a.id);
+      expect(current.editedFromRevision, 4);
+    });
+
+    test('confirmar a edição aberta a põe de volta na fila como edição',
+        () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      final a = await syncedRow('tp-1', remoteId: 'pa-1', revision: 4);
+      await startEdit(withRemote(() => throw StateError('x')));
+
+      await repository.confirm(a.id, participantName: 'P', score: 90);
+
+      final saved = await row(a.id);
+      expect(saved.syncStatus, LocalSyncStatus.pendingSync);
+      expect(saved.editedFromRevision, 4);
+      expect((await repository.loadEditQueue('user-1')).map((e) => e.id), [a.id]);
     });
   });
 

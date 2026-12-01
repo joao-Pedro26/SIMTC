@@ -95,6 +95,11 @@ class ChecklistViewModel extends ChangeNotifier {
   DateTime? _startTime;
   LocalSyncStatus? _status;
 
+  /// `editedFromRevision` da avaliação em tela: nulo é avaliação normal; um
+  /// número é a edição de uma avaliação que o servidor já aceitou
+  /// (01/12/2026).
+  int? _editedFromRevision;
+
   /// A avaliação deste participante que ficou parada e ainda não foi
   /// reaberta: ver [isResumable].
   LocalAssessment? _resumable;
@@ -132,6 +137,12 @@ class ChecklistViewModel extends ChangeNotifier {
   /// outro caminho.
   bool get isConfirmed => _status != null && _status != LocalSyncStatus.draft;
 
+  /// A tela corrige as faltas de uma avaliação que o servidor já aceitou
+  /// (edição de avaliação concluída, 01/12/2026). O participante já avaliado
+  /// (Aprovado / Não recomendado) não precisa estar reservado, e não há
+  /// "Desatribuir".
+  bool get isEditing => isStarted && _editedFromRevision != null;
+
   /// Há uma avaliação deste participante começada antes e que ficou parada
   /// (decisão de 09/10/2026): ele saiu das mãos do consultor com ela pela
   /// metade, ou outra avaliação começou depois dela. A tela mostra o
@@ -167,6 +178,7 @@ class ChecklistViewModel extends ChangeNotifier {
   bool get canUnassign {
     final participant = _participant;
     return !isConfirmed &&
+        !isEditing &&
         participant != null &&
         participant.isWith(consultantId);
   }
@@ -278,6 +290,9 @@ class ChecklistViewModel extends ChangeNotifier {
   /// confirmada não espera nada: é só leitura.
   Future<bool> _waits(LocalAssessment current) async {
     if (current.syncStatus != LocalSyncStatus.draft) return false;
+    // Uma edição não espera ninguém: o participante já foi avaliado, e a
+    // correção não precisa de reserva.
+    if (current.editedFromRevision != null) return false;
     // O stream do participante pode ainda não ter entregado nada.
     _participant = await _participantRepository.findParticipant(participantId);
     await _checkBlock(startedAfter: current.startTime);
@@ -289,6 +304,7 @@ class ChecklistViewModel extends ChangeNotifier {
   /// que só abre o checklist. Quem veio pelo "Atribuir a mim" já está — e sem
   /// consultor na linha, vale o que o servidor disse por último.
   bool get _needsReservation {
+    if (isEditing) return false;
     final participant = _participant;
     if (participant == null) return false;
     if (participant.status != ParticipantStatus.emAvaliacao) return true;
@@ -516,6 +532,7 @@ class ChecklistViewModel extends ChangeNotifier {
     _assessmentId = assessment.id;
     _startTime = assessment.startTime;
     _status = assessment.syncStatus;
+    _editedFromRevision = assessment.editedFromRevision;
 
     _itemsSubscription ??=
         _assessmentRepository.watchItems(assessment.id).listen((items) {
@@ -532,6 +549,7 @@ class ChecklistViewModel extends ChangeNotifier {
     _assessmentId = null;
     _startTime = null;
     _status = null;
+    _editedFromRevision = null;
     _items = const [];
     _expandedCategoryId = null;
     _saveFailed = false;
