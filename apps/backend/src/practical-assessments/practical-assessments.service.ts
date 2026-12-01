@@ -479,7 +479,17 @@ export class PracticalAssessmentsService {
         },
         data: { status: 'EM_AVALIACAO', assignedConsultantId: consultantId },
       });
-      return count === 1 ? accepted : refused(ASSIGN_REFUSAL_TAKEN);
+      if (count === 1) return accepted;
+
+      // Perdeu a corrida. Se foi para um reenvio do próprio consultor (o
+      // primeiro pedido deu timeout no aparelho e ainda estava no ar), a
+      // reserva é dele: recusar faria o app oferecer o descarte da avaliação.
+      const now = await tx.trainingParticipant.findUnique({
+        where: { id: participantId },
+        select: { status: true, assignedConsultantId: true },
+      });
+      const mine = now?.status === 'EM_AVALIACAO' && now.assignedConsultantId === consultantId;
+      return mine ? accepted : refused(ASSIGN_REFUSAL_TAKEN);
     }, SYNC_TRANSACTION_OPTIONS);
   }
 

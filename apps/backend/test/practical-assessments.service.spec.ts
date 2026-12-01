@@ -406,10 +406,37 @@ describe('PracticalAssessmentsService', () => {
       },
     );
 
-    it('perdeu a corrida na gravação (count 0): TAKEN', async () => {
-      tx.trainingParticipant.findUnique.mockResolvedValue(participant());
+    it.each([
+      ['para outro consultor', { status: 'EM_AVALIACAO', assignedConsultantId: 'outro' }],
+      ['e o participante foi avaliado', { status: 'APROVADO', assignedConsultantId: null }],
+    ])('perdeu a corrida na gravação %s (count 0): TAKEN', async (_name, after) => {
+      tx.trainingParticipant.findUnique
+        .mockResolvedValueOnce(participant())
+        .mockResolvedValueOnce(after);
       tx.trainingParticipant.updateMany.mockResolvedValue({ count: 0 });
       await expectRefused(claim(null), 'TAKEN', TAKEN);
+    });
+
+    it('perdeu a corrida para um reenvio do próprio consultor: aceita', async () => {
+      tx.trainingParticipant.findUnique
+        .mockResolvedValueOnce(participant())
+        .mockResolvedValueOnce({ status: 'EM_AVALIACAO', assignedConsultantId: ME });
+      tx.trainingParticipant.updateMany.mockResolvedValue({ count: 0 });
+      expect(await claim(null)).toEqual([{ participantId: 'tp-1', status: 'fulfilled' }]);
+    });
+
+    it.each([
+      ['"Somente teórica" antes da sessão', { participationType: 'SOMENTE_TEORICA' }, 'NOT_ASSESSABLE'],
+      [
+        'sessão antes do outro consultor',
+        { status: 'EM_AVALIACAO', assignedConsultantId: 'outro' },
+        'SESSION_CLOSED',
+      ],
+    ])('ordem das regras numa sessão cancelada: %s', async (_name, overrides, code) => {
+      tx.trainingParticipant.findUnique.mockResolvedValue(
+        participant({ training: { status: 'CANCELADO' }, ...overrides }),
+      );
+      expect((await claim(null))[0].code).toBe(code);
     });
 
     it('lote misto: um resultado por item, na ordem do pedido; id repetido conta uma vez', async () => {
