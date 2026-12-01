@@ -1,5 +1,5 @@
-import { Injectable, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Injectable, BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma, TrainingStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ASSESSMENT_OBSERVATION_MAX_LENGTH, SyncPracticalAssessmentDto } from '@simtc/shared-types';
 import { AssignOfflineDto, OfflineClaimDto } from './dto/assign-offline.dto';
@@ -38,6 +38,12 @@ export function normalizeObservation(raw: unknown): string | null {
   return text.slice(0, ASSESSMENT_OBSERVATION_MAX_LENGTH);
 }
 
+/**
+ * Sessões que aceitam a reserva offline. `CONCLUIDO` entra pelo mesmo motivo do
+ * `syncOne`: concluir no fim do dia não pode derrubar uma avaliação de campo.
+ */
+const OFFLINE_CLAIM_SESSION_STATUSES: TrainingStatus[] = ['EM_ANDAMENTO', 'CONCLUIDO'];
+
 /** Resultado de uma reserva offline, no mesmo formato item a item do `sync`. */
 export interface OfflineClaimResult {
   participantId: string;
@@ -59,6 +65,8 @@ const ASSIGN_REFUSAL_MESSAGES = {
 
 @Injectable()
 export class PracticalAssessmentsService {
+  private readonly logger = new Logger(PracticalAssessmentsService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   /**
@@ -401,13 +409,25 @@ export class PracticalAssessmentsService {
     const consultantId = await this.resolveConsultantId(consultantIdFromJwt, userId);
 
     // Em sequência, e não em paralelo como o `sync`: são poucos itens.
-    const results = new Map<string, OfflineClaimResult>();
+    const results = new Map<string, OfflineClaimResult | null>();
     for (const claim of dto.claims) {
       // Ids repetidos no pedido contam uma vez só: vale o primeiro.
       if (results.has(claim.participantId)) continue;
-      results.set(claim.participantId, await this.claimOne(claim, consultantId));
+      try {
+        results.set(claim.participantId, await this.claimOne(claim, consultantId));
+      } catch (error) {
+        // Erro inesperado num item não derruba o lote. O item fica de fora da
+        // resposta (e não como `rejected`): o app trata `rejected` como
+        // definitivo e o item ausente como "tenta de novo". Repetidos do mesmo
+        // id não são refeitos neste pedido.
+        results.set(claim.participantId, null);
+        this.logger.error(
+          `Falha ao confirmar a reserva offline do participante ${claim.participantId}`,
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
     }
-    return [...results.values()];
+    return [...results.values()].filter((r): r is OfflineClaimResult => r !== null);
   }
 
   /** Uma reserva offline. A recusa é um resultado, e não uma exceção. */
@@ -450,7 +470,7 @@ export class PracticalAssessmentsService {
       // Sessão concluída é aceita, pelo mesmo motivo do `syncOne`: o ADMIN
       // concluir no fim do dia não pode derrubar uma avaliação de campo.
       const trainingStatus = participant.training.status;
-      if (trainingStatus !== 'EM_ANDAMENTO' && trainingStatus !== 'CONCLUIDO') {
+      if (!OFFLINE_CLAIM_SESSION_STATUSES.includes(trainingStatus)) {
         return refused(ASSIGN_REFUSAL_SESSION_CLOSED);
       }
 
@@ -475,6 +495,7 @@ export class PracticalAssessmentsService {
           id: participantId,
           status: participant.status,
           assignedConsultantId: participant.assignedConsultantId,
+          training: { status: { in: OFFLINE_CLAIM_SESSION_STATUSES } },
           assessment: { is: current ? { startTime: current } : null },
         },
         data: { status: 'EM_AVALIACAO', assignedConsultantId: consultantId },

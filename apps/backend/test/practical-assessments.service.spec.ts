@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AssignOfflineDto } from 'src/practical-assessments/dto/assign-offline.dto';
@@ -381,6 +381,7 @@ describe('PracticalAssessmentsService', () => {
             id: 'tp-1',
             status: 'PENDENTE',
             assignedConsultantId: null,
+            training: { status: { in: ['EM_ANDAMENTO', 'CONCLUIDO'] } },
             assessment: { is: null },
           },
           data: { status: 'EM_AVALIACAO', assignedConsultantId: ME },
@@ -399,6 +400,7 @@ describe('PracticalAssessmentsService', () => {
             id: 'tp-1',
             status: 'NAO_RECOMENDADO',
             assignedConsultantId: null,
+            training: { status: { in: ['EM_ANDAMENTO', 'CONCLUIDO'] } },
             assessment: { is: { startTime: new Date(SEEN) } },
           },
           data: { status: 'EM_AVALIACAO', assignedConsultantId: ME },
@@ -469,6 +471,37 @@ describe('PracticalAssessmentsService', () => {
       expect(tx.trainingParticipant.updateMany).toHaveBeenCalledTimes(1);
       // Cada item na própria transação: a recusa de um não desfaz o outro.
       expect(mockPrisma.$transaction).toHaveBeenCalledTimes(3);
+    });
+
+    it('erro inesperado num item: some da resposta, os outros seguem e o repetido não é refeito', async () => {
+      tx.trainingParticipant.findUnique.mockImplementation(({ where }) =>
+        where.id === 'tp-2'
+          ? Promise.reject(new Error('conexão caiu'))
+          : Promise.resolve(participant()),
+      );
+      mockPrisma.$transaction.mockClear();
+      const logSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      const results = await service.assignOffline(
+        {
+          claims: [
+            { participantId: 'tp-1' },
+            { participantId: 'tp-2' },
+            { participantId: 'tp-2' },
+            { participantId: 'tp-3' },
+          ],
+        },
+        ME,
+      );
+
+      expect(results.map((r) => [r.participantId, r.status])).toEqual([
+        ['tp-1', 'fulfilled'],
+        ['tp-3', 'fulfilled'],
+      ]);
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(3);
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(logSpy.mock.calls[0])).toContain('tp-2');
+      logSpy.mockRestore();
     });
 
     it('usuário sem perfil de consultor: recusa o pedido inteiro', async () => {
