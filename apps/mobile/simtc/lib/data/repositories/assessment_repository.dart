@@ -368,6 +368,11 @@ class AssessmentRepository {
   /// participante e o % que a tela mostrou, e põe a avaliação na fila de
   /// envio. Sem `startTime`, a coluna fica como está. Quem sobe é o
   /// `AssessmentSyncService`, que observa a fila.
+  ///
+  /// Se o participante voltou para o consultor com o rascunho aberto, a recusa
+  /// antiga da reserva offline é apagada, como no [openDraft]: senão a
+  /// avaliação válida ficaria segurada e marcada como recusada. Sem a linha
+  /// estar com ele (a recusa acabou de chegar, por exemplo), a recusa fica.
   Future<void> confirm(
     String localAssessmentId, {
     required String? participantName,
@@ -376,19 +381,45 @@ class AssessmentRepository {
     DateTime? endTime,
   }) {
     final now = DateTime.now();
-    return (_db.update(_db.localAssessments)
+    return _db.transaction(() async {
+      await _deleteRefusalIfReturned(localAssessmentId);
+      await (_db.update(_db.localAssessments)
+            ..where((t) => t.id.equals(localAssessmentId)))
+          .write(
+        LocalAssessmentsCompanion(
+          startTime:
+              startTime == null ? const Value.absent() : Value(startTime),
+          endTime: Value(endTime ?? now),
+          participantName: Value(participantName),
+          score: Value(score),
+          syncStatus: const Value(LocalSyncStatus.pendingSync),
+          lastError: const Value(null),
+          updatedAt: Value(now),
+        ),
+      );
+    });
+  }
+
+  /// Ver [confirm]: apaga a recusa do dono da avaliação se a linha do
+  /// participante está em avaliação com o consultor dessa mesma reserva.
+  Future<void> _deleteRefusalIfReturned(String localAssessmentId) async {
+    final assessment = await (_db.select(_db.localAssessments)
           ..where((t) => t.id.equals(localAssessmentId)))
-        .write(
-      LocalAssessmentsCompanion(
-        startTime: startTime == null ? const Value.absent() : Value(startTime),
-        endTime: Value(endTime ?? now),
-        participantName: Value(participantName),
-        score: Value(score),
-        syncStatus: const Value(LocalSyncStatus.pendingSync),
-        lastError: const Value(null),
-        updatedAt: Value(now),
-      ),
-    );
+        .getSingleOrNull();
+    final owner = assessment?.ownerUserId;
+    if (assessment == null || owner == null) return;
+
+    final id = assessment.trainingParticipantId;
+    final reservation = await (_db.select(_db.offlineAssignments)
+          ..where((t) => t.participantId.equals(id)))
+        .getSingleOrNull();
+    final participant = await (_db.select(_db.participants)
+          ..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+    final returned = reservation != null &&
+        participant?.status == ParticipantStatus.emAvaliacao.wireValue &&
+        participant?.assignedConsultantId == reservation.consultantId;
+    if (returned) await _deleteOwnRefusedAssignment(id, owner);
   }
 
   /// A fila de envio de [ownerUserId]: as avaliações confirmadas que o

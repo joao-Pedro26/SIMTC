@@ -1333,6 +1333,43 @@ void main() {
         expect(await repository.loadQueue('user-1'), isEmpty);
       });
 
+      test(
+          'confirmar com o participante de volta comigo apaga a recusa: a '
+          'avaliação sai da espera', () async {
+        // O rascunho continuou aberto: não passou pelo openDraft de novo.
+        final draft = await insertDraft('tp-1');
+        await seedParticipant('tp-1', consultant: 'c-1', status: 'EM_AVALIACAO');
+        await reserve('tp-1', status: OfflineAssignmentStatus.refused);
+
+        await repository.confirm(draft.id, participantName: 'Ana', score: 90);
+
+        expect(await reservationOf('tp-1', 'user-1'), isNull);
+        expect((await repository.loadQueue('user-1')).map((a) => a.id),
+            [draft.id]);
+      });
+
+      test(
+          'confirmar com o participante pendente, com outro, ou com a recusa '
+          'de outro dono mantém a recusa', () async {
+        await seedParticipant('tp-1', consultant: null, status: 'PENDENTE');
+        await seedParticipant('tp-2',
+            consultant: 'c-outro', status: 'EM_AVALIACAO');
+        await seedParticipant('tp-3', consultant: 'c-1', status: 'EM_AVALIACAO');
+        for (final id in ['tp-1', 'tp-2', 'tp-3']) {
+          final draft = await insertDraft(id);
+          await reserve(
+            id,
+            owner: id == 'tp-3' ? 'user-2' : 'user-1',
+            status: OfflineAssignmentStatus.refused,
+          );
+          await repository.confirm(draft.id, participantName: id, score: 90);
+        }
+
+        expect(await reservationOf('tp-1', 'user-1'), isNotNull);
+        expect(await reservationOf('tp-2', 'user-1'), isNotNull);
+        expect(await reservationOf('tp-3', 'user-2'), isNotNull);
+      });
+
       test('EvaluationInProgressException: a recusa fica', () async {
         await insertDraft('tp-9');
         await seedParticipant('tp-9', consultant: 'c-1', status: 'EM_AVALIACAO');
