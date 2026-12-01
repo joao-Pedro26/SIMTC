@@ -213,6 +213,67 @@ const String _localAssessmentItemsV6 = '''
   )
 ''';
 
+/// A tabela `participants` como o esquema 8 a deixou: com a CNH, ainda sem o
+/// início da avaliação (esquema 9).
+const String _participantsV8 = '''
+  CREATE TABLE IF NOT EXISTS participants (
+    id TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions (id),
+    name TEXT NOT NULL,
+    cpf TEXT NOT NULL,
+    email TEXT NULL,
+    participation_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    assigned_consultant_id TEXT NULL,
+    assigned_consultant_name TEXT NULL,
+    score REAL NULL,
+    assessed_by_consultant_id TEXT NULL,
+    assessed_at INTEGER NULL,
+    cnh_category TEXT NULL,
+    cnh_expiration TEXT NULL,
+    cached_at INTEGER NOT NULL,
+    PRIMARY KEY (id)
+  )
+''';
+
+/// A tabela `local_assessments` como o esquema 8 a deixou (a mesma de hoje).
+const String _localAssessmentsV8 = '''
+  CREATE TABLE IF NOT EXISTS local_assessments (
+    id TEXT NOT NULL,
+    training_participant_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    date INTEGER NOT NULL,
+    start_time INTEGER NOT NULL,
+    end_time INTEGER NULL,
+    sync_status TEXT NOT NULL,
+    last_error TEXT NULL,
+    last_attempt_at INTEGER NULL,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    owner_user_id TEXT NULL,
+    participant_name TEXT NULL,
+    score REAL NULL,
+    PRIMARY KEY (id),
+    UNIQUE (training_participant_id)
+  )
+''';
+
+/// A tabela `local_assessment_items` como o esquema 8 a deixou (a mesma de
+/// hoje, com a observação do esquema 7).
+const String _localAssessmentItemsV8 = '''
+  CREATE TABLE IF NOT EXISTS local_assessment_items (
+    id TEXT NOT NULL,
+    local_assessment_id TEXT NOT NULL,
+    infraction_id TEXT NOT NULL,
+    infraction_note_id TEXT NOT NULL,
+    observation TEXT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE (local_assessment_id, infraction_id)
+  )
+''';
+
 void main() {
   late AppDatabase db;
 
@@ -819,5 +880,123 @@ void main() {
     final item = await migrated.select(migrated.localAssessmentItems).getSingle();
     expect(item.infractionNoteId, 'note-b');
     expect(item.observation, isNull);
+  });
+
+  test(
+      'migra do esquema 8 para o 9 mantendo participantes, avaliações e itens, '
+      'sem início de avaliação e com a tabela de reservas vazia', () async {
+    final directory = Directory.systemTemp.createTempSync('simtc_migracao_v9');
+    final file = File('${directory.path}/simtc.sqlite');
+
+    final migrated = AppDatabase(
+      NativeDatabase(
+        file,
+        setup: (raw) {
+          raw.execute(_sessionsV4);
+          raw.execute(_participantsV8);
+          raw.execute(_localAssessmentsV8);
+          raw.execute(_localAssessmentItemsV8);
+          raw.execute('''
+            INSERT INTO sessions (id, company_name, course_name, city, state,
+                                  status, cached_at)
+            VALUES ('sess-1', 'Bracell', 'Direção Defensiva', 'Itabira', 'MG',
+                    'EM_ANDAMENTO', 1758600000)
+          ''');
+          raw.execute('''
+            INSERT INTO participants (id, session_id, name, cpf,
+                                      participation_type, status, cnh_category,
+                                      cached_at)
+            VALUES ('tp-1', 'sess-1', 'Ana Paula Ribeiro', '042.118.***-**',
+                    'TEORICA_E_PRATICA', 'NAO_RECOMENDADO', 'B', 1758600000)
+          ''');
+          raw.execute('''
+            INSERT INTO local_assessments (id, training_participant_id,
+                                           session_id, date, start_time,
+                                           sync_status, attempt_count,
+                                           created_at, updated_at, owner_user_id)
+            VALUES ('la-1', 'tp-1', 'sess-1', 1758600000, 1758610000,
+                    'draft', 0, 1758610000, 1758611000, 'u-1')
+          ''');
+          raw.execute('''
+            INSERT INTO local_assessment_items (id, local_assessment_id,
+                                                infraction_id, infraction_note_id,
+                                                observation, updated_at)
+            VALUES ('it-1', 'la-1', 'inf-1', 'note-b', 'freou tarde', 1758600000)
+          ''');
+          raw.execute('PRAGMA user_version = 8');
+        },
+      ),
+    );
+
+    addTearDown(() async {
+      await migrated.close();
+      directory.deleteSync(recursive: true);
+    });
+
+    final participant = await migrated.select(migrated.participants).getSingle();
+    expect(participant.name, 'Ana Paula Ribeiro');
+    expect(participant.cnhCategory, 'B');
+    expect(participant.assessmentStartTime, isNull);
+
+    final assessment = await migrated.select(migrated.localAssessments).getSingle();
+    expect(assessment.id, 'la-1');
+    expect(assessment.ownerUserId, 'u-1');
+
+    final item = await migrated.select(migrated.localAssessmentItems).getSingle();
+    expect(item.observation, 'freou tarde');
+
+    expect(await migrated.select(migrated.offlineAssignments).get(), isEmpty);
+  });
+
+  group('reservas offline', () {
+    OfflineAssignmentsCompanion claim(String participantId) {
+      return OfflineAssignmentsCompanion.insert(
+        participantId: participantId,
+        sessionId: 'sess-1',
+        ownerUserId: 'u-1',
+        consultantId: 'c-1',
+        consultantName: 'Carla Mendes',
+        participantName: 'Ana Paula Ribeiro',
+        status: OfflineAssignmentStatus.pending,
+        createdAt: DateTime(2026, 12, 1, 8),
+      );
+    }
+
+    test('não têm chave estrangeira: a reserva entra sem sessão nem participante',
+        () async {
+      await db.into(db.offlineAssignments).insert(claim('tp-1'));
+
+      final row = await db.select(db.offlineAssignments).getSingle();
+      expect(row.status, OfflineAssignmentStatus.pending);
+      expect(row.attemptCount, 0);
+      expect(row.knownAssessmentStartTime, isNull);
+      expect(row.refusalCode, isNull);
+      expect(row.lastAttemptAt, isNull);
+    });
+
+    test('um participante tem no máximo uma reserva', () async {
+      await db.into(db.offlineAssignments).insert(claim('tp-1'));
+
+      await expectLater(
+        db.into(db.offlineAssignments).insert(claim('tp-1')),
+        throwsA(isA<SqliteException>()),
+      );
+    });
+
+    test(
+        'clearSessionsCache e clearDownloadedData não apagam reservas; '
+        'clearAll apaga', () async {
+      await insertSession('sess-1');
+      await db.into(db.offlineAssignments).insert(claim('tp-1'));
+
+      await db.clearSessionsCache();
+      expect(await db.select(db.offlineAssignments).get(), hasLength(1));
+
+      await db.clearDownloadedData();
+      expect(await db.select(db.offlineAssignments).get(), hasLength(1));
+
+      await db.clearAll();
+      expect(await db.select(db.offlineAssignments).get(), isEmpty);
+    });
   });
 }

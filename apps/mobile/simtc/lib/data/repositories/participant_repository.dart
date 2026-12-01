@@ -221,6 +221,7 @@ class ParticipantRepository {
                 assessedAt: Value(p.assessedAt),
                 cnhCategory: Value(p.cnhCategory),
                 cnhExpiration: Value(p.cnhExpiration),
+                assessmentStartTime: Value(p.assessmentStartTime),
                 cachedAt: now,
               ),
             );
@@ -446,6 +447,7 @@ class ParticipantRepository {
         assessedAt: parsed.assessedAt,
         cnhCategory: parsed.cnhCategory ?? cnhCategory,
         cnhExpiration: parsed.cnhExpiration ?? cnhExpiration,
+        assessmentStartTime: parsed.assessmentStartTime,
       );
     } on ApiException catch (error) {
       final ownMessage = error.statusCode == 409 ||

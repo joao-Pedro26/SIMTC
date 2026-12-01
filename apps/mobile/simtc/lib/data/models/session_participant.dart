@@ -74,6 +74,8 @@ class SessionParticipant {
     this.assessedAt,
     this.cnhCategory,
     this.cnhExpiration,
+    this.assessmentStartTime,
+    this.offlinePending = false,
   });
 
   /// Id do `TrainingParticipant` — é o que `assign` e `sync` recebem.
@@ -106,6 +108,16 @@ class SessionParticipant {
   /// Vencimento da CNH como data de calendário `AAAA-MM-DD`. Nulo se não foi
   /// informado. Não é um instante: não passa por `toLocal()`.
   final String? cnhExpiration;
+
+  /// `assessment.startTime` como o servidor mandou, string ISO sem perda de
+  /// milissegundos: a identidade da avaliação que o aparelho viu. Nulo se não
+  /// há avaliação (ou o cache é anterior à v9).
+  final String? assessmentStartTime;
+
+  /// Reserva feita sem internet, ainda não confirmada pelo servidor. Nunca
+  /// vem do servidor nem do cache de participantes: é a sobreposição que o
+  /// repositório aplica a partir da tabela de reservas.
+  final bool offlinePending;
 
   /// Já tem resultado: aprovado ou aguardando reavaliação.
   bool get isAssessed =>
@@ -154,6 +166,7 @@ class SessionParticipant {
       assessedAt: DateTime.tryParse(end ?? start ?? ''),
       cnhCategory: participant['cnhCategory'] as String?,
       cnhExpiration: calendarDateFromApi(participant['cnhExpiration']),
+      assessmentStartTime: start,
     );
   }
 
@@ -173,6 +186,7 @@ class SessionParticipant {
       assessedAt: row.assessedAt,
       cnhCategory: row.cnhCategory,
       cnhExpiration: row.cnhExpiration,
+      assessmentStartTime: row.assessmentStartTime,
     );
   }
 }

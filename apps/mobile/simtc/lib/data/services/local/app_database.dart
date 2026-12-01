@@ -3,7 +3,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 
 import 'tables.dart';
 
-export 'tables.dart' show LocalSyncStatus;
+export 'tables.dart' show LocalSyncStatus, OfflineAssignmentStatus;
 
 part 'app_database.g.dart';
 
@@ -22,13 +22,14 @@ part 'app_database.g.dart';
     InfractionNotes,
     LocalAssessments,
     LocalAssessmentItems,
+    OfflineAssignments,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -107,6 +108,13 @@ class AppDatabase extends _$AppDatabase {
               await m.addColumn(participants, participants.cnhCategory);
               await m.addColumn(participants, participants.cnhExpiration);
             }
+            if (from < 9) {
+              // Atribuição offline (01/12/2026): o início da avaliação que o
+              // aparelho viu (anulável — o próximo download preenche) e a
+              // tabela de reservas, nova e vazia, sem chave estrangeira.
+              await m.addColumn(participants, participants.assessmentStartTime);
+              await m.createTable(offlineAssignments);
+            }
           });
         },
         beforeOpen: (details) async {
@@ -160,12 +168,14 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  /// Apaga tudo, inclusive a fila e os rascunhos: a troca de servidor
+  /// Apaga tudo, inclusive a fila, os rascunhos e as reservas offline: a troca
+  /// de servidor
   /// (decisão de 24/10/2026, ver `DeviceDataService.resetIfServerChanged`).
   Future<void> clearAll() {
     return transaction(() async {
       await delete(localAssessmentItems).go();
       await delete(localAssessments).go();
+      await delete(offlineAssignments).go();
       await clearDownloadedData();
     });
   }

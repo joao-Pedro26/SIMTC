@@ -15,6 +15,16 @@ enum LocalSyncStatus {
   error,
 }
 
+/// Situação de uma reserva offline de participante.
+enum OfflineAssignmentStatus {
+  /// Feita sem internet; ainda não chegou ao servidor.
+  pending,
+
+  /// O servidor recusou (`refusalCode`/`refusalMessage`); fica até o
+  /// consultor tocar "OK" no aviso.
+  refused,
+}
+
 /// Cache das sessões de `GET /training-sessions`.
 class Sessions extends Table {
   TextColumn get id => text()();
@@ -83,6 +93,13 @@ class Participants extends Table {
 
   /// Vencimento da CNH: data de calendário, texto `AAAA-MM-DD`, sem fuso.
   TextColumn get cnhExpiration => text().nullable()();
+
+  /// `assessment.startTime` exatamente como o servidor mandou (string ISO).
+  /// É a identidade da rodada de avaliação que o aparelho viu — a reserva
+  /// offline a devolve ao servidor. Texto, e não `DateTimeColumn`: o drift
+  /// grava `DateTime` em segundos, e perder os milissegundos faria toda
+  /// reavaliação offline ser recusada (01/12/2026).
+  TextColumn get assessmentStartTime => text().nullable()();
   DateTimeColumn get cachedAt => dateTime()();
 
   @override
@@ -220,4 +237,39 @@ class LocalAssessmentItems extends Table {
   List<Set<Column>> get uniqueKeys => [
         {localAssessmentId, infractionId},
       ];
+}
+
+/// Reserva de participante feita sem internet (01/12/2026), enviada por
+/// `POST /practical-assessments/assign-offline` quando há rede.
+///
+/// **Sem chave estrangeira** para `participants`/`sessions`: o cache é apagado
+/// no logout e no "Limpar cache local", e a reserva não pode ir junto. Só a
+/// troca de servidor (`AppDatabase.clearAll`) a apaga.
+class OfflineAssignments extends Table {
+  /// `TrainingParticipant.id` — um participante tem no máximo uma reserva.
+  TextColumn get participantId => text()();
+  TextColumn get sessionId => text()();
+
+  /// `AuthUser.id` de quem reservou: só é enviada com o token do dono.
+  TextColumn get ownerUserId => text()();
+  TextColumn get consultantId => text()();
+  TextColumn get consultantName => text()();
+
+  /// Nome do participante, para o aviso aparecer mesmo sem o cache.
+  TextColumn get participantName => text()();
+
+  /// `assessment.startTime` que o aparelho viu, string ISO do servidor sem
+  /// perda de milissegundos. Nulo: o participante estava sem avaliação.
+  TextColumn get knownAssessmentStartTime => text().nullable()();
+  TextColumn get status => textEnum<OfflineAssignmentStatus>()();
+
+  /// Código de recusa do servidor (`TAKEN`, `ALREADY_ASSESSED`...).
+  TextColumn get refusalCode => text().nullable()();
+  TextColumn get refusalMessage => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get lastAttemptAt => dateTime().nullable()();
+  IntColumn get attemptCount => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {participantId};
 }

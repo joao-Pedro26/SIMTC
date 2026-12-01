@@ -903,6 +903,12 @@ class $ParticipantsTable extends Participants
   late final GeneratedColumn<String> cnhExpiration = GeneratedColumn<String>(
       'cnh_expiration', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _assessmentStartTimeMeta =
+      const VerificationMeta('assessmentStartTime');
+  @override
+  late final GeneratedColumn<String> assessmentStartTime =
+      GeneratedColumn<String>('assessment_start_time', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _cachedAtMeta =
       const VerificationMeta('cachedAt');
   @override
@@ -925,6 +931,7 @@ class $ParticipantsTable extends Participants
         assessedAt,
         cnhCategory,
         cnhExpiration,
+        assessmentStartTime,
         cachedAt
       ];
   @override
@@ -1018,6 +1025,12 @@ class $ParticipantsTable extends Participants
           cnhExpiration.isAcceptableOrUnknown(
               data['cnh_expiration']!, _cnhExpirationMeta));
     }
+    if (data.containsKey('assessment_start_time')) {
+      context.handle(
+          _assessmentStartTimeMeta,
+          assessmentStartTime.isAcceptableOrUnknown(
+              data['assessment_start_time']!, _assessmentStartTimeMeta));
+    }
     if (data.containsKey('cached_at')) {
       context.handle(_cachedAtMeta,
           cachedAt.isAcceptableOrUnknown(data['cached_at']!, _cachedAtMeta));
@@ -1064,6 +1077,8 @@ class $ParticipantsTable extends Participants
           .read(DriftSqlType.string, data['${effectivePrefix}cnh_category']),
       cnhExpiration: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}cnh_expiration']),
+      assessmentStartTime: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}assessment_start_time']),
       cachedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}cached_at'])!,
     );
@@ -1101,6 +1116,13 @@ class Participant extends DataClass implements Insertable<Participant> {
 
   /// Vencimento da CNH: data de calendário, texto `AAAA-MM-DD`, sem fuso.
   final String? cnhExpiration;
+
+  /// `assessment.startTime` exatamente como o servidor mandou (string ISO).
+  /// É a identidade da rodada de avaliação que o aparelho viu — a reserva
+  /// offline a devolve ao servidor. Texto, e não `DateTimeColumn`: o drift
+  /// grava `DateTime` em segundos, e perder os milissegundos faria toda
+  /// reavaliação offline ser recusada (01/12/2026).
+  final String? assessmentStartTime;
   final DateTime cachedAt;
   const Participant(
       {required this.id,
@@ -1117,6 +1139,7 @@ class Participant extends DataClass implements Insertable<Participant> {
       this.assessedAt,
       this.cnhCategory,
       this.cnhExpiration,
+      this.assessmentStartTime,
       required this.cachedAt});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1153,6 +1176,9 @@ class Participant extends DataClass implements Insertable<Participant> {
     if (!nullToAbsent || cnhExpiration != null) {
       map['cnh_expiration'] = Variable<String>(cnhExpiration);
     }
+    if (!nullToAbsent || assessmentStartTime != null) {
+      map['assessment_start_time'] = Variable<String>(assessmentStartTime);
+    }
     map['cached_at'] = Variable<DateTime>(cachedAt);
     return map;
   }
@@ -1187,6 +1213,9 @@ class Participant extends DataClass implements Insertable<Participant> {
       cnhExpiration: cnhExpiration == null && nullToAbsent
           ? const Value.absent()
           : Value(cnhExpiration),
+      assessmentStartTime: assessmentStartTime == null && nullToAbsent
+          ? const Value.absent()
+          : Value(assessmentStartTime),
       cachedAt: Value(cachedAt),
     );
   }
@@ -1212,6 +1241,8 @@ class Participant extends DataClass implements Insertable<Participant> {
       assessedAt: serializer.fromJson<DateTime?>(json['assessedAt']),
       cnhCategory: serializer.fromJson<String?>(json['cnhCategory']),
       cnhExpiration: serializer.fromJson<String?>(json['cnhExpiration']),
+      assessmentStartTime:
+          serializer.fromJson<String?>(json['assessmentStartTime']),
       cachedAt: serializer.fromJson<DateTime>(json['cachedAt']),
     );
   }
@@ -1235,6 +1266,7 @@ class Participant extends DataClass implements Insertable<Participant> {
       'assessedAt': serializer.toJson<DateTime?>(assessedAt),
       'cnhCategory': serializer.toJson<String?>(cnhCategory),
       'cnhExpiration': serializer.toJson<String?>(cnhExpiration),
+      'assessmentStartTime': serializer.toJson<String?>(assessmentStartTime),
       'cachedAt': serializer.toJson<DateTime>(cachedAt),
     };
   }
@@ -1254,6 +1286,7 @@ class Participant extends DataClass implements Insertable<Participant> {
           Value<DateTime?> assessedAt = const Value.absent(),
           Value<String?> cnhCategory = const Value.absent(),
           Value<String?> cnhExpiration = const Value.absent(),
+          Value<String?> assessmentStartTime = const Value.absent(),
           DateTime? cachedAt}) =>
       Participant(
         id: id ?? this.id,
@@ -1277,6 +1310,9 @@ class Participant extends DataClass implements Insertable<Participant> {
         cnhCategory: cnhCategory.present ? cnhCategory.value : this.cnhCategory,
         cnhExpiration:
             cnhExpiration.present ? cnhExpiration.value : this.cnhExpiration,
+        assessmentStartTime: assessmentStartTime.present
+            ? assessmentStartTime.value
+            : this.assessmentStartTime,
         cachedAt: cachedAt ?? this.cachedAt,
       );
   Participant copyWithCompanion(ParticipantsCompanion data) {
@@ -1307,6 +1343,9 @@ class Participant extends DataClass implements Insertable<Participant> {
       cnhExpiration: data.cnhExpiration.present
           ? data.cnhExpiration.value
           : this.cnhExpiration,
+      assessmentStartTime: data.assessmentStartTime.present
+          ? data.assessmentStartTime.value
+          : this.assessmentStartTime,
       cachedAt: data.cachedAt.present ? data.cachedAt.value : this.cachedAt,
     );
   }
@@ -1328,6 +1367,7 @@ class Participant extends DataClass implements Insertable<Participant> {
           ..write('assessedAt: $assessedAt, ')
           ..write('cnhCategory: $cnhCategory, ')
           ..write('cnhExpiration: $cnhExpiration, ')
+          ..write('assessmentStartTime: $assessmentStartTime, ')
           ..write('cachedAt: $cachedAt')
           ..write(')'))
         .toString();
@@ -1349,6 +1389,7 @@ class Participant extends DataClass implements Insertable<Participant> {
       assessedAt,
       cnhCategory,
       cnhExpiration,
+      assessmentStartTime,
       cachedAt);
   @override
   bool operator ==(Object other) =>
@@ -1368,6 +1409,7 @@ class Participant extends DataClass implements Insertable<Participant> {
           other.assessedAt == this.assessedAt &&
           other.cnhCategory == this.cnhCategory &&
           other.cnhExpiration == this.cnhExpiration &&
+          other.assessmentStartTime == this.assessmentStartTime &&
           other.cachedAt == this.cachedAt);
 }
 
@@ -1386,6 +1428,7 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
   final Value<DateTime?> assessedAt;
   final Value<String?> cnhCategory;
   final Value<String?> cnhExpiration;
+  final Value<String?> assessmentStartTime;
   final Value<DateTime> cachedAt;
   final Value<int> rowid;
   const ParticipantsCompanion({
@@ -1403,6 +1446,7 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
     this.assessedAt = const Value.absent(),
     this.cnhCategory = const Value.absent(),
     this.cnhExpiration = const Value.absent(),
+    this.assessmentStartTime = const Value.absent(),
     this.cachedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -1421,6 +1465,7 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
     this.assessedAt = const Value.absent(),
     this.cnhCategory = const Value.absent(),
     this.cnhExpiration = const Value.absent(),
+    this.assessmentStartTime = const Value.absent(),
     required DateTime cachedAt,
     this.rowid = const Value.absent(),
   })  : id = Value(id),
@@ -1445,6 +1490,7 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
     Expression<DateTime>? assessedAt,
     Expression<String>? cnhCategory,
     Expression<String>? cnhExpiration,
+    Expression<String>? assessmentStartTime,
     Expression<DateTime>? cachedAt,
     Expression<int>? rowid,
   }) {
@@ -1466,6 +1512,8 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
       if (assessedAt != null) 'assessed_at': assessedAt,
       if (cnhCategory != null) 'cnh_category': cnhCategory,
       if (cnhExpiration != null) 'cnh_expiration': cnhExpiration,
+      if (assessmentStartTime != null)
+        'assessment_start_time': assessmentStartTime,
       if (cachedAt != null) 'cached_at': cachedAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1486,6 +1534,7 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
       Value<DateTime?>? assessedAt,
       Value<String?>? cnhCategory,
       Value<String?>? cnhExpiration,
+      Value<String?>? assessmentStartTime,
       Value<DateTime>? cachedAt,
       Value<int>? rowid}) {
     return ParticipantsCompanion(
@@ -1505,6 +1554,7 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
       assessedAt: assessedAt ?? this.assessedAt,
       cnhCategory: cnhCategory ?? this.cnhCategory,
       cnhExpiration: cnhExpiration ?? this.cnhExpiration,
+      assessmentStartTime: assessmentStartTime ?? this.assessmentStartTime,
       cachedAt: cachedAt ?? this.cachedAt,
       rowid: rowid ?? this.rowid,
     );
@@ -1558,6 +1608,10 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
     if (cnhExpiration.present) {
       map['cnh_expiration'] = Variable<String>(cnhExpiration.value);
     }
+    if (assessmentStartTime.present) {
+      map['assessment_start_time'] =
+          Variable<String>(assessmentStartTime.value);
+    }
     if (cachedAt.present) {
       map['cached_at'] = Variable<DateTime>(cachedAt.value);
     }
@@ -1584,6 +1638,7 @@ class ParticipantsCompanion extends UpdateCompanion<Participant> {
           ..write('assessedAt: $assessedAt, ')
           ..write('cnhCategory: $cnhCategory, ')
           ..write('cnhExpiration: $cnhExpiration, ')
+          ..write('assessmentStartTime: $assessmentStartTime, ')
           ..write('cachedAt: $cachedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -3977,6 +4032,708 @@ class LocalAssessmentItemsCompanion
   }
 }
 
+class $OfflineAssignmentsTable extends OfflineAssignments
+    with TableInfo<$OfflineAssignmentsTable, OfflineAssignment> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OfflineAssignmentsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _participantIdMeta =
+      const VerificationMeta('participantId');
+  @override
+  late final GeneratedColumn<String> participantId = GeneratedColumn<String>(
+      'participant_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _sessionIdMeta =
+      const VerificationMeta('sessionId');
+  @override
+  late final GeneratedColumn<String> sessionId = GeneratedColumn<String>(
+      'session_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _ownerUserIdMeta =
+      const VerificationMeta('ownerUserId');
+  @override
+  late final GeneratedColumn<String> ownerUserId = GeneratedColumn<String>(
+      'owner_user_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _consultantIdMeta =
+      const VerificationMeta('consultantId');
+  @override
+  late final GeneratedColumn<String> consultantId = GeneratedColumn<String>(
+      'consultant_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _consultantNameMeta =
+      const VerificationMeta('consultantName');
+  @override
+  late final GeneratedColumn<String> consultantName = GeneratedColumn<String>(
+      'consultant_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _participantNameMeta =
+      const VerificationMeta('participantName');
+  @override
+  late final GeneratedColumn<String> participantName = GeneratedColumn<String>(
+      'participant_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _knownAssessmentStartTimeMeta =
+      const VerificationMeta('knownAssessmentStartTime');
+  @override
+  late final GeneratedColumn<String> knownAssessmentStartTime =
+      GeneratedColumn<String>('known_assessment_start_time', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
+  @override
+  late final GeneratedColumnWithTypeConverter<OfflineAssignmentStatus, String>
+      status = GeneratedColumn<String>('status', aliasedName, false,
+              type: DriftSqlType.string, requiredDuringInsert: true)
+          .withConverter<OfflineAssignmentStatus>(
+              $OfflineAssignmentsTable.$converterstatus);
+  static const VerificationMeta _refusalCodeMeta =
+      const VerificationMeta('refusalCode');
+  @override
+  late final GeneratedColumn<String> refusalCode = GeneratedColumn<String>(
+      'refusal_code', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _refusalMessageMeta =
+      const VerificationMeta('refusalMessage');
+  @override
+  late final GeneratedColumn<String> refusalMessage = GeneratedColumn<String>(
+      'refusal_message', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _lastAttemptAtMeta =
+      const VerificationMeta('lastAttemptAt');
+  @override
+  late final GeneratedColumn<DateTime> lastAttemptAt =
+      GeneratedColumn<DateTime>('last_attempt_at', aliasedName, true,
+          type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _attemptCountMeta =
+      const VerificationMeta('attemptCount');
+  @override
+  late final GeneratedColumn<int> attemptCount = GeneratedColumn<int>(
+      'attempt_count', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  @override
+  List<GeneratedColumn> get $columns => [
+        participantId,
+        sessionId,
+        ownerUserId,
+        consultantId,
+        consultantName,
+        participantName,
+        knownAssessmentStartTime,
+        status,
+        refusalCode,
+        refusalMessage,
+        createdAt,
+        lastAttemptAt,
+        attemptCount
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'offline_assignments';
+  @override
+  VerificationContext validateIntegrity(Insertable<OfflineAssignment> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('participant_id')) {
+      context.handle(
+          _participantIdMeta,
+          participantId.isAcceptableOrUnknown(
+              data['participant_id']!, _participantIdMeta));
+    } else if (isInserting) {
+      context.missing(_participantIdMeta);
+    }
+    if (data.containsKey('session_id')) {
+      context.handle(_sessionIdMeta,
+          sessionId.isAcceptableOrUnknown(data['session_id']!, _sessionIdMeta));
+    } else if (isInserting) {
+      context.missing(_sessionIdMeta);
+    }
+    if (data.containsKey('owner_user_id')) {
+      context.handle(
+          _ownerUserIdMeta,
+          ownerUserId.isAcceptableOrUnknown(
+              data['owner_user_id']!, _ownerUserIdMeta));
+    } else if (isInserting) {
+      context.missing(_ownerUserIdMeta);
+    }
+    if (data.containsKey('consultant_id')) {
+      context.handle(
+          _consultantIdMeta,
+          consultantId.isAcceptableOrUnknown(
+              data['consultant_id']!, _consultantIdMeta));
+    } else if (isInserting) {
+      context.missing(_consultantIdMeta);
+    }
+    if (data.containsKey('consultant_name')) {
+      context.handle(
+          _consultantNameMeta,
+          consultantName.isAcceptableOrUnknown(
+              data['consultant_name']!, _consultantNameMeta));
+    } else if (isInserting) {
+      context.missing(_consultantNameMeta);
+    }
+    if (data.containsKey('participant_name')) {
+      context.handle(
+          _participantNameMeta,
+          participantName.isAcceptableOrUnknown(
+              data['participant_name']!, _participantNameMeta));
+    } else if (isInserting) {
+      context.missing(_participantNameMeta);
+    }
+    if (data.containsKey('known_assessment_start_time')) {
+      context.handle(
+          _knownAssessmentStartTimeMeta,
+          knownAssessmentStartTime.isAcceptableOrUnknown(
+              data['known_assessment_start_time']!,
+              _knownAssessmentStartTimeMeta));
+    }
+    if (data.containsKey('refusal_code')) {
+      context.handle(
+          _refusalCodeMeta,
+          refusalCode.isAcceptableOrUnknown(
+              data['refusal_code']!, _refusalCodeMeta));
+    }
+    if (data.containsKey('refusal_message')) {
+      context.handle(
+          _refusalMessageMeta,
+          refusalMessage.isAcceptableOrUnknown(
+              data['refusal_message']!, _refusalMessageMeta));
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('last_attempt_at')) {
+      context.handle(
+          _lastAttemptAtMeta,
+          lastAttemptAt.isAcceptableOrUnknown(
+              data['last_attempt_at']!, _lastAttemptAtMeta));
+    }
+    if (data.containsKey('attempt_count')) {
+      context.handle(
+          _attemptCountMeta,
+          attemptCount.isAcceptableOrUnknown(
+              data['attempt_count']!, _attemptCountMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {participantId};
+  @override
+  OfflineAssignment map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OfflineAssignment(
+      participantId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}participant_id'])!,
+      sessionId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}session_id'])!,
+      ownerUserId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}owner_user_id'])!,
+      consultantId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}consultant_id'])!,
+      consultantName: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}consultant_name'])!,
+      participantName: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}participant_name'])!,
+      knownAssessmentStartTime: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}known_assessment_start_time']),
+      status: $OfflineAssignmentsTable.$converterstatus.fromSql(attachedDatabase
+          .typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}status'])!),
+      refusalCode: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}refusal_code']),
+      refusalMessage: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}refusal_message']),
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+      lastAttemptAt: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}last_attempt_at']),
+      attemptCount: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}attempt_count'])!,
+    );
+  }
+
+  @override
+  $OfflineAssignmentsTable createAlias(String alias) {
+    return $OfflineAssignmentsTable(attachedDatabase, alias);
+  }
+
+  static JsonTypeConverter2<OfflineAssignmentStatus, String, String>
+      $converterstatus = const EnumNameConverter<OfflineAssignmentStatus>(
+          OfflineAssignmentStatus.values);
+}
+
+class OfflineAssignment extends DataClass
+    implements Insertable<OfflineAssignment> {
+  /// `TrainingParticipant.id` — um participante tem no máximo uma reserva.
+  final String participantId;
+  final String sessionId;
+
+  /// `AuthUser.id` de quem reservou: só é enviada com o token do dono.
+  final String ownerUserId;
+  final String consultantId;
+  final String consultantName;
+
+  /// Nome do participante, para o aviso aparecer mesmo sem o cache.
+  final String participantName;
+
+  /// `assessment.startTime` que o aparelho viu, string ISO do servidor sem
+  /// perda de milissegundos. Nulo: o participante estava sem avaliação.
+  final String? knownAssessmentStartTime;
+  final OfflineAssignmentStatus status;
+
+  /// Código de recusa do servidor (`TAKEN`, `ALREADY_ASSESSED`...).
+  final String? refusalCode;
+  final String? refusalMessage;
+  final DateTime createdAt;
+  final DateTime? lastAttemptAt;
+  final int attemptCount;
+  const OfflineAssignment(
+      {required this.participantId,
+      required this.sessionId,
+      required this.ownerUserId,
+      required this.consultantId,
+      required this.consultantName,
+      required this.participantName,
+      this.knownAssessmentStartTime,
+      required this.status,
+      this.refusalCode,
+      this.refusalMessage,
+      required this.createdAt,
+      this.lastAttemptAt,
+      required this.attemptCount});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['participant_id'] = Variable<String>(participantId);
+    map['session_id'] = Variable<String>(sessionId);
+    map['owner_user_id'] = Variable<String>(ownerUserId);
+    map['consultant_id'] = Variable<String>(consultantId);
+    map['consultant_name'] = Variable<String>(consultantName);
+    map['participant_name'] = Variable<String>(participantName);
+    if (!nullToAbsent || knownAssessmentStartTime != null) {
+      map['known_assessment_start_time'] =
+          Variable<String>(knownAssessmentStartTime);
+    }
+    {
+      map['status'] = Variable<String>(
+          $OfflineAssignmentsTable.$converterstatus.toSql(status));
+    }
+    if (!nullToAbsent || refusalCode != null) {
+      map['refusal_code'] = Variable<String>(refusalCode);
+    }
+    if (!nullToAbsent || refusalMessage != null) {
+      map['refusal_message'] = Variable<String>(refusalMessage);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    if (!nullToAbsent || lastAttemptAt != null) {
+      map['last_attempt_at'] = Variable<DateTime>(lastAttemptAt);
+    }
+    map['attempt_count'] = Variable<int>(attemptCount);
+    return map;
+  }
+
+  OfflineAssignmentsCompanion toCompanion(bool nullToAbsent) {
+    return OfflineAssignmentsCompanion(
+      participantId: Value(participantId),
+      sessionId: Value(sessionId),
+      ownerUserId: Value(ownerUserId),
+      consultantId: Value(consultantId),
+      consultantName: Value(consultantName),
+      participantName: Value(participantName),
+      knownAssessmentStartTime: knownAssessmentStartTime == null && nullToAbsent
+          ? const Value.absent()
+          : Value(knownAssessmentStartTime),
+      status: Value(status),
+      refusalCode: refusalCode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(refusalCode),
+      refusalMessage: refusalMessage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(refusalMessage),
+      createdAt: Value(createdAt),
+      lastAttemptAt: lastAttemptAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastAttemptAt),
+      attemptCount: Value(attemptCount),
+    );
+  }
+
+  factory OfflineAssignment.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OfflineAssignment(
+      participantId: serializer.fromJson<String>(json['participantId']),
+      sessionId: serializer.fromJson<String>(json['sessionId']),
+      ownerUserId: serializer.fromJson<String>(json['ownerUserId']),
+      consultantId: serializer.fromJson<String>(json['consultantId']),
+      consultantName: serializer.fromJson<String>(json['consultantName']),
+      participantName: serializer.fromJson<String>(json['participantName']),
+      knownAssessmentStartTime:
+          serializer.fromJson<String?>(json['knownAssessmentStartTime']),
+      status: $OfflineAssignmentsTable.$converterstatus
+          .fromJson(serializer.fromJson<String>(json['status'])),
+      refusalCode: serializer.fromJson<String?>(json['refusalCode']),
+      refusalMessage: serializer.fromJson<String?>(json['refusalMessage']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      lastAttemptAt: serializer.fromJson<DateTime?>(json['lastAttemptAt']),
+      attemptCount: serializer.fromJson<int>(json['attemptCount']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'participantId': serializer.toJson<String>(participantId),
+      'sessionId': serializer.toJson<String>(sessionId),
+      'ownerUserId': serializer.toJson<String>(ownerUserId),
+      'consultantId': serializer.toJson<String>(consultantId),
+      'consultantName': serializer.toJson<String>(consultantName),
+      'participantName': serializer.toJson<String>(participantName),
+      'knownAssessmentStartTime':
+          serializer.toJson<String?>(knownAssessmentStartTime),
+      'status': serializer.toJson<String>(
+          $OfflineAssignmentsTable.$converterstatus.toJson(status)),
+      'refusalCode': serializer.toJson<String?>(refusalCode),
+      'refusalMessage': serializer.toJson<String?>(refusalMessage),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'lastAttemptAt': serializer.toJson<DateTime?>(lastAttemptAt),
+      'attemptCount': serializer.toJson<int>(attemptCount),
+    };
+  }
+
+  OfflineAssignment copyWith(
+          {String? participantId,
+          String? sessionId,
+          String? ownerUserId,
+          String? consultantId,
+          String? consultantName,
+          String? participantName,
+          Value<String?> knownAssessmentStartTime = const Value.absent(),
+          OfflineAssignmentStatus? status,
+          Value<String?> refusalCode = const Value.absent(),
+          Value<String?> refusalMessage = const Value.absent(),
+          DateTime? createdAt,
+          Value<DateTime?> lastAttemptAt = const Value.absent(),
+          int? attemptCount}) =>
+      OfflineAssignment(
+        participantId: participantId ?? this.participantId,
+        sessionId: sessionId ?? this.sessionId,
+        ownerUserId: ownerUserId ?? this.ownerUserId,
+        consultantId: consultantId ?? this.consultantId,
+        consultantName: consultantName ?? this.consultantName,
+        participantName: participantName ?? this.participantName,
+        knownAssessmentStartTime: knownAssessmentStartTime.present
+            ? knownAssessmentStartTime.value
+            : this.knownAssessmentStartTime,
+        status: status ?? this.status,
+        refusalCode: refusalCode.present ? refusalCode.value : this.refusalCode,
+        refusalMessage:
+            refusalMessage.present ? refusalMessage.value : this.refusalMessage,
+        createdAt: createdAt ?? this.createdAt,
+        lastAttemptAt:
+            lastAttemptAt.present ? lastAttemptAt.value : this.lastAttemptAt,
+        attemptCount: attemptCount ?? this.attemptCount,
+      );
+  OfflineAssignment copyWithCompanion(OfflineAssignmentsCompanion data) {
+    return OfflineAssignment(
+      participantId: data.participantId.present
+          ? data.participantId.value
+          : this.participantId,
+      sessionId: data.sessionId.present ? data.sessionId.value : this.sessionId,
+      ownerUserId:
+          data.ownerUserId.present ? data.ownerUserId.value : this.ownerUserId,
+      consultantId: data.consultantId.present
+          ? data.consultantId.value
+          : this.consultantId,
+      consultantName: data.consultantName.present
+          ? data.consultantName.value
+          : this.consultantName,
+      participantName: data.participantName.present
+          ? data.participantName.value
+          : this.participantName,
+      knownAssessmentStartTime: data.knownAssessmentStartTime.present
+          ? data.knownAssessmentStartTime.value
+          : this.knownAssessmentStartTime,
+      status: data.status.present ? data.status.value : this.status,
+      refusalCode:
+          data.refusalCode.present ? data.refusalCode.value : this.refusalCode,
+      refusalMessage: data.refusalMessage.present
+          ? data.refusalMessage.value
+          : this.refusalMessage,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      lastAttemptAt: data.lastAttemptAt.present
+          ? data.lastAttemptAt.value
+          : this.lastAttemptAt,
+      attemptCount: data.attemptCount.present
+          ? data.attemptCount.value
+          : this.attemptCount,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineAssignment(')
+          ..write('participantId: $participantId, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('consultantId: $consultantId, ')
+          ..write('consultantName: $consultantName, ')
+          ..write('participantName: $participantName, ')
+          ..write('knownAssessmentStartTime: $knownAssessmentStartTime, ')
+          ..write('status: $status, ')
+          ..write('refusalCode: $refusalCode, ')
+          ..write('refusalMessage: $refusalMessage, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('lastAttemptAt: $lastAttemptAt, ')
+          ..write('attemptCount: $attemptCount')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      participantId,
+      sessionId,
+      ownerUserId,
+      consultantId,
+      consultantName,
+      participantName,
+      knownAssessmentStartTime,
+      status,
+      refusalCode,
+      refusalMessage,
+      createdAt,
+      lastAttemptAt,
+      attemptCount);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OfflineAssignment &&
+          other.participantId == this.participantId &&
+          other.sessionId == this.sessionId &&
+          other.ownerUserId == this.ownerUserId &&
+          other.consultantId == this.consultantId &&
+          other.consultantName == this.consultantName &&
+          other.participantName == this.participantName &&
+          other.knownAssessmentStartTime == this.knownAssessmentStartTime &&
+          other.status == this.status &&
+          other.refusalCode == this.refusalCode &&
+          other.refusalMessage == this.refusalMessage &&
+          other.createdAt == this.createdAt &&
+          other.lastAttemptAt == this.lastAttemptAt &&
+          other.attemptCount == this.attemptCount);
+}
+
+class OfflineAssignmentsCompanion extends UpdateCompanion<OfflineAssignment> {
+  final Value<String> participantId;
+  final Value<String> sessionId;
+  final Value<String> ownerUserId;
+  final Value<String> consultantId;
+  final Value<String> consultantName;
+  final Value<String> participantName;
+  final Value<String?> knownAssessmentStartTime;
+  final Value<OfflineAssignmentStatus> status;
+  final Value<String?> refusalCode;
+  final Value<String?> refusalMessage;
+  final Value<DateTime> createdAt;
+  final Value<DateTime?> lastAttemptAt;
+  final Value<int> attemptCount;
+  final Value<int> rowid;
+  const OfflineAssignmentsCompanion({
+    this.participantId = const Value.absent(),
+    this.sessionId = const Value.absent(),
+    this.ownerUserId = const Value.absent(),
+    this.consultantId = const Value.absent(),
+    this.consultantName = const Value.absent(),
+    this.participantName = const Value.absent(),
+    this.knownAssessmentStartTime = const Value.absent(),
+    this.status = const Value.absent(),
+    this.refusalCode = const Value.absent(),
+    this.refusalMessage = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.lastAttemptAt = const Value.absent(),
+    this.attemptCount = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OfflineAssignmentsCompanion.insert({
+    required String participantId,
+    required String sessionId,
+    required String ownerUserId,
+    required String consultantId,
+    required String consultantName,
+    required String participantName,
+    this.knownAssessmentStartTime = const Value.absent(),
+    required OfflineAssignmentStatus status,
+    this.refusalCode = const Value.absent(),
+    this.refusalMessage = const Value.absent(),
+    required DateTime createdAt,
+    this.lastAttemptAt = const Value.absent(),
+    this.attemptCount = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : participantId = Value(participantId),
+        sessionId = Value(sessionId),
+        ownerUserId = Value(ownerUserId),
+        consultantId = Value(consultantId),
+        consultantName = Value(consultantName),
+        participantName = Value(participantName),
+        status = Value(status),
+        createdAt = Value(createdAt);
+  static Insertable<OfflineAssignment> custom({
+    Expression<String>? participantId,
+    Expression<String>? sessionId,
+    Expression<String>? ownerUserId,
+    Expression<String>? consultantId,
+    Expression<String>? consultantName,
+    Expression<String>? participantName,
+    Expression<String>? knownAssessmentStartTime,
+    Expression<String>? status,
+    Expression<String>? refusalCode,
+    Expression<String>? refusalMessage,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? lastAttemptAt,
+    Expression<int>? attemptCount,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (participantId != null) 'participant_id': participantId,
+      if (sessionId != null) 'session_id': sessionId,
+      if (ownerUserId != null) 'owner_user_id': ownerUserId,
+      if (consultantId != null) 'consultant_id': consultantId,
+      if (consultantName != null) 'consultant_name': consultantName,
+      if (participantName != null) 'participant_name': participantName,
+      if (knownAssessmentStartTime != null)
+        'known_assessment_start_time': knownAssessmentStartTime,
+      if (status != null) 'status': status,
+      if (refusalCode != null) 'refusal_code': refusalCode,
+      if (refusalMessage != null) 'refusal_message': refusalMessage,
+      if (createdAt != null) 'created_at': createdAt,
+      if (lastAttemptAt != null) 'last_attempt_at': lastAttemptAt,
+      if (attemptCount != null) 'attempt_count': attemptCount,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OfflineAssignmentsCompanion copyWith(
+      {Value<String>? participantId,
+      Value<String>? sessionId,
+      Value<String>? ownerUserId,
+      Value<String>? consultantId,
+      Value<String>? consultantName,
+      Value<String>? participantName,
+      Value<String?>? knownAssessmentStartTime,
+      Value<OfflineAssignmentStatus>? status,
+      Value<String?>? refusalCode,
+      Value<String?>? refusalMessage,
+      Value<DateTime>? createdAt,
+      Value<DateTime?>? lastAttemptAt,
+      Value<int>? attemptCount,
+      Value<int>? rowid}) {
+    return OfflineAssignmentsCompanion(
+      participantId: participantId ?? this.participantId,
+      sessionId: sessionId ?? this.sessionId,
+      ownerUserId: ownerUserId ?? this.ownerUserId,
+      consultantId: consultantId ?? this.consultantId,
+      consultantName: consultantName ?? this.consultantName,
+      participantName: participantName ?? this.participantName,
+      knownAssessmentStartTime:
+          knownAssessmentStartTime ?? this.knownAssessmentStartTime,
+      status: status ?? this.status,
+      refusalCode: refusalCode ?? this.refusalCode,
+      refusalMessage: refusalMessage ?? this.refusalMessage,
+      createdAt: createdAt ?? this.createdAt,
+      lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
+      attemptCount: attemptCount ?? this.attemptCount,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (participantId.present) {
+      map['participant_id'] = Variable<String>(participantId.value);
+    }
+    if (sessionId.present) {
+      map['session_id'] = Variable<String>(sessionId.value);
+    }
+    if (ownerUserId.present) {
+      map['owner_user_id'] = Variable<String>(ownerUserId.value);
+    }
+    if (consultantId.present) {
+      map['consultant_id'] = Variable<String>(consultantId.value);
+    }
+    if (consultantName.present) {
+      map['consultant_name'] = Variable<String>(consultantName.value);
+    }
+    if (participantName.present) {
+      map['participant_name'] = Variable<String>(participantName.value);
+    }
+    if (knownAssessmentStartTime.present) {
+      map['known_assessment_start_time'] =
+          Variable<String>(knownAssessmentStartTime.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(
+          $OfflineAssignmentsTable.$converterstatus.toSql(status.value));
+    }
+    if (refusalCode.present) {
+      map['refusal_code'] = Variable<String>(refusalCode.value);
+    }
+    if (refusalMessage.present) {
+      map['refusal_message'] = Variable<String>(refusalMessage.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (lastAttemptAt.present) {
+      map['last_attempt_at'] = Variable<DateTime>(lastAttemptAt.value);
+    }
+    if (attemptCount.present) {
+      map['attempt_count'] = Variable<int>(attemptCount.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineAssignmentsCompanion(')
+          ..write('participantId: $participantId, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('ownerUserId: $ownerUserId, ')
+          ..write('consultantId: $consultantId, ')
+          ..write('consultantName: $consultantName, ')
+          ..write('participantName: $participantName, ')
+          ..write('knownAssessmentStartTime: $knownAssessmentStartTime, ')
+          ..write('status: $status, ')
+          ..write('refusalCode: $refusalCode, ')
+          ..write('refusalMessage: $refusalMessage, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('lastAttemptAt: $lastAttemptAt, ')
+          ..write('attemptCount: $attemptCount, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -3993,6 +4750,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $LocalAssessmentsTable(this);
   late final $LocalAssessmentItemsTable localAssessmentItems =
       $LocalAssessmentItemsTable(this);
+  late final $OfflineAssignmentsTable offlineAssignments =
+      $OfflineAssignmentsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -4005,7 +4764,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         infractions,
         infractionNotes,
         localAssessments,
-        localAssessmentItems
+        localAssessmentItems,
+        offlineAssignments
       ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules(
@@ -4545,6 +5305,7 @@ typedef $$ParticipantsTableCreateCompanionBuilder = ParticipantsCompanion
   Value<DateTime?> assessedAt,
   Value<String?> cnhCategory,
   Value<String?> cnhExpiration,
+  Value<String?> assessmentStartTime,
   required DateTime cachedAt,
   Value<int> rowid,
 });
@@ -4564,6 +5325,7 @@ typedef $$ParticipantsTableUpdateCompanionBuilder = ParticipantsCompanion
   Value<DateTime?> assessedAt,
   Value<String?> cnhCategory,
   Value<String?> cnhExpiration,
+  Value<String?> assessmentStartTime,
   Value<DateTime> cachedAt,
   Value<int> rowid,
 });
@@ -4639,6 +5401,10 @@ class $$ParticipantsTableFilterComposer
 
   ColumnFilters<String> get cnhExpiration => $composableBuilder(
       column: $table.cnhExpiration, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get assessmentStartTime => $composableBuilder(
+      column: $table.assessmentStartTime,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get cachedAt => $composableBuilder(
       column: $table.cachedAt, builder: (column) => ColumnFilters(column));
@@ -4717,6 +5483,10 @@ class $$ParticipantsTableOrderingComposer
       column: $table.cnhExpiration,
       builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get assessmentStartTime => $composableBuilder(
+      column: $table.assessmentStartTime,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get cachedAt => $composableBuilder(
       column: $table.cachedAt, builder: (column) => ColumnOrderings(column));
 
@@ -4789,6 +5559,9 @@ class $$ParticipantsTableAnnotationComposer
   GeneratedColumn<String> get cnhExpiration => $composableBuilder(
       column: $table.cnhExpiration, builder: (column) => column);
 
+  GeneratedColumn<String> get assessmentStartTime => $composableBuilder(
+      column: $table.assessmentStartTime, builder: (column) => column);
+
   GeneratedColumn<DateTime> get cachedAt =>
       $composableBuilder(column: $table.cachedAt, builder: (column) => column);
 
@@ -4850,6 +5623,7 @@ class $$ParticipantsTableTableManager extends RootTableManager<
             Value<DateTime?> assessedAt = const Value.absent(),
             Value<String?> cnhCategory = const Value.absent(),
             Value<String?> cnhExpiration = const Value.absent(),
+            Value<String?> assessmentStartTime = const Value.absent(),
             Value<DateTime> cachedAt = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
@@ -4868,6 +5642,7 @@ class $$ParticipantsTableTableManager extends RootTableManager<
             assessedAt: assessedAt,
             cnhCategory: cnhCategory,
             cnhExpiration: cnhExpiration,
+            assessmentStartTime: assessmentStartTime,
             cachedAt: cachedAt,
             rowid: rowid,
           ),
@@ -4886,6 +5661,7 @@ class $$ParticipantsTableTableManager extends RootTableManager<
             Value<DateTime?> assessedAt = const Value.absent(),
             Value<String?> cnhCategory = const Value.absent(),
             Value<String?> cnhExpiration = const Value.absent(),
+            Value<String?> assessmentStartTime = const Value.absent(),
             required DateTime cachedAt,
             Value<int> rowid = const Value.absent(),
           }) =>
@@ -4904,6 +5680,7 @@ class $$ParticipantsTableTableManager extends RootTableManager<
             assessedAt: assessedAt,
             cnhCategory: cnhCategory,
             cnhExpiration: cnhExpiration,
+            assessmentStartTime: assessmentStartTime,
             cachedAt: cachedAt,
             rowid: rowid,
           ),
@@ -6846,6 +7623,317 @@ typedef $$LocalAssessmentItemsTableProcessedTableManager
         (LocalAssessmentItem, $$LocalAssessmentItemsTableReferences),
         LocalAssessmentItem,
         PrefetchHooks Function({bool localAssessmentId})>;
+typedef $$OfflineAssignmentsTableCreateCompanionBuilder
+    = OfflineAssignmentsCompanion Function({
+  required String participantId,
+  required String sessionId,
+  required String ownerUserId,
+  required String consultantId,
+  required String consultantName,
+  required String participantName,
+  Value<String?> knownAssessmentStartTime,
+  required OfflineAssignmentStatus status,
+  Value<String?> refusalCode,
+  Value<String?> refusalMessage,
+  required DateTime createdAt,
+  Value<DateTime?> lastAttemptAt,
+  Value<int> attemptCount,
+  Value<int> rowid,
+});
+typedef $$OfflineAssignmentsTableUpdateCompanionBuilder
+    = OfflineAssignmentsCompanion Function({
+  Value<String> participantId,
+  Value<String> sessionId,
+  Value<String> ownerUserId,
+  Value<String> consultantId,
+  Value<String> consultantName,
+  Value<String> participantName,
+  Value<String?> knownAssessmentStartTime,
+  Value<OfflineAssignmentStatus> status,
+  Value<String?> refusalCode,
+  Value<String?> refusalMessage,
+  Value<DateTime> createdAt,
+  Value<DateTime?> lastAttemptAt,
+  Value<int> attemptCount,
+  Value<int> rowid,
+});
+
+class $$OfflineAssignmentsTableFilterComposer
+    extends Composer<_$AppDatabase, $OfflineAssignmentsTable> {
+  $$OfflineAssignmentsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get participantId => $composableBuilder(
+      column: $table.participantId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get sessionId => $composableBuilder(
+      column: $table.sessionId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get ownerUserId => $composableBuilder(
+      column: $table.ownerUserId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get consultantId => $composableBuilder(
+      column: $table.consultantId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get consultantName => $composableBuilder(
+      column: $table.consultantName,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get participantName => $composableBuilder(
+      column: $table.participantName,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get knownAssessmentStartTime => $composableBuilder(
+      column: $table.knownAssessmentStartTime,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnWithTypeConverterFilters<OfflineAssignmentStatus,
+          OfflineAssignmentStatus, String>
+      get status => $composableBuilder(
+          column: $table.status,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
+
+  ColumnFilters<String> get refusalCode => $composableBuilder(
+      column: $table.refusalCode, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get refusalMessage => $composableBuilder(
+      column: $table.refusalMessage,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get lastAttemptAt => $composableBuilder(
+      column: $table.lastAttemptAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get attemptCount => $composableBuilder(
+      column: $table.attemptCount, builder: (column) => ColumnFilters(column));
+}
+
+class $$OfflineAssignmentsTableOrderingComposer
+    extends Composer<_$AppDatabase, $OfflineAssignmentsTable> {
+  $$OfflineAssignmentsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get participantId => $composableBuilder(
+      column: $table.participantId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get sessionId => $composableBuilder(
+      column: $table.sessionId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get ownerUserId => $composableBuilder(
+      column: $table.ownerUserId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get consultantId => $composableBuilder(
+      column: $table.consultantId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get consultantName => $composableBuilder(
+      column: $table.consultantName,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get participantName => $composableBuilder(
+      column: $table.participantName,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get knownAssessmentStartTime => $composableBuilder(
+      column: $table.knownAssessmentStartTime,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get refusalCode => $composableBuilder(
+      column: $table.refusalCode, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get refusalMessage => $composableBuilder(
+      column: $table.refusalMessage,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get lastAttemptAt => $composableBuilder(
+      column: $table.lastAttemptAt,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get attemptCount => $composableBuilder(
+      column: $table.attemptCount,
+      builder: (column) => ColumnOrderings(column));
+}
+
+class $$OfflineAssignmentsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $OfflineAssignmentsTable> {
+  $$OfflineAssignmentsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get participantId => $composableBuilder(
+      column: $table.participantId, builder: (column) => column);
+
+  GeneratedColumn<String> get sessionId =>
+      $composableBuilder(column: $table.sessionId, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerUserId => $composableBuilder(
+      column: $table.ownerUserId, builder: (column) => column);
+
+  GeneratedColumn<String> get consultantId => $composableBuilder(
+      column: $table.consultantId, builder: (column) => column);
+
+  GeneratedColumn<String> get consultantName => $composableBuilder(
+      column: $table.consultantName, builder: (column) => column);
+
+  GeneratedColumn<String> get participantName => $composableBuilder(
+      column: $table.participantName, builder: (column) => column);
+
+  GeneratedColumn<String> get knownAssessmentStartTime => $composableBuilder(
+      column: $table.knownAssessmentStartTime, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<OfflineAssignmentStatus, String>
+      get status => $composableBuilder(
+          column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get refusalCode => $composableBuilder(
+      column: $table.refusalCode, builder: (column) => column);
+
+  GeneratedColumn<String> get refusalMessage => $composableBuilder(
+      column: $table.refusalMessage, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastAttemptAt => $composableBuilder(
+      column: $table.lastAttemptAt, builder: (column) => column);
+
+  GeneratedColumn<int> get attemptCount => $composableBuilder(
+      column: $table.attemptCount, builder: (column) => column);
+}
+
+class $$OfflineAssignmentsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $OfflineAssignmentsTable,
+    OfflineAssignment,
+    $$OfflineAssignmentsTableFilterComposer,
+    $$OfflineAssignmentsTableOrderingComposer,
+    $$OfflineAssignmentsTableAnnotationComposer,
+    $$OfflineAssignmentsTableCreateCompanionBuilder,
+    $$OfflineAssignmentsTableUpdateCompanionBuilder,
+    (
+      OfflineAssignment,
+      BaseReferences<_$AppDatabase, $OfflineAssignmentsTable, OfflineAssignment>
+    ),
+    OfflineAssignment,
+    PrefetchHooks Function()> {
+  $$OfflineAssignmentsTableTableManager(
+      _$AppDatabase db, $OfflineAssignmentsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OfflineAssignmentsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OfflineAssignmentsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OfflineAssignmentsTableAnnotationComposer(
+                  $db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> participantId = const Value.absent(),
+            Value<String> sessionId = const Value.absent(),
+            Value<String> ownerUserId = const Value.absent(),
+            Value<String> consultantId = const Value.absent(),
+            Value<String> consultantName = const Value.absent(),
+            Value<String> participantName = const Value.absent(),
+            Value<String?> knownAssessmentStartTime = const Value.absent(),
+            Value<OfflineAssignmentStatus> status = const Value.absent(),
+            Value<String?> refusalCode = const Value.absent(),
+            Value<String?> refusalMessage = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<DateTime?> lastAttemptAt = const Value.absent(),
+            Value<int> attemptCount = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              OfflineAssignmentsCompanion(
+            participantId: participantId,
+            sessionId: sessionId,
+            ownerUserId: ownerUserId,
+            consultantId: consultantId,
+            consultantName: consultantName,
+            participantName: participantName,
+            knownAssessmentStartTime: knownAssessmentStartTime,
+            status: status,
+            refusalCode: refusalCode,
+            refusalMessage: refusalMessage,
+            createdAt: createdAt,
+            lastAttemptAt: lastAttemptAt,
+            attemptCount: attemptCount,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String participantId,
+            required String sessionId,
+            required String ownerUserId,
+            required String consultantId,
+            required String consultantName,
+            required String participantName,
+            Value<String?> knownAssessmentStartTime = const Value.absent(),
+            required OfflineAssignmentStatus status,
+            Value<String?> refusalCode = const Value.absent(),
+            Value<String?> refusalMessage = const Value.absent(),
+            required DateTime createdAt,
+            Value<DateTime?> lastAttemptAt = const Value.absent(),
+            Value<int> attemptCount = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              OfflineAssignmentsCompanion.insert(
+            participantId: participantId,
+            sessionId: sessionId,
+            ownerUserId: ownerUserId,
+            consultantId: consultantId,
+            consultantName: consultantName,
+            participantName: participantName,
+            knownAssessmentStartTime: knownAssessmentStartTime,
+            status: status,
+            refusalCode: refusalCode,
+            refusalMessage: refusalMessage,
+            createdAt: createdAt,
+            lastAttemptAt: lastAttemptAt,
+            attemptCount: attemptCount,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$OfflineAssignmentsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $OfflineAssignmentsTable,
+    OfflineAssignment,
+    $$OfflineAssignmentsTableFilterComposer,
+    $$OfflineAssignmentsTableOrderingComposer,
+    $$OfflineAssignmentsTableAnnotationComposer,
+    $$OfflineAssignmentsTableCreateCompanionBuilder,
+    $$OfflineAssignmentsTableUpdateCompanionBuilder,
+    (
+      OfflineAssignment,
+      BaseReferences<_$AppDatabase, $OfflineAssignmentsTable, OfflineAssignment>
+    ),
+    OfflineAssignment,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -6866,4 +7954,6 @@ class $AppDatabaseManager {
       $$LocalAssessmentsTableTableManager(_db, _db.localAssessments);
   $$LocalAssessmentItemsTableTableManager get localAssessmentItems =>
       $$LocalAssessmentItemsTableTableManager(_db, _db.localAssessmentItems);
+  $$OfflineAssignmentsTableTableManager get offlineAssignments =>
+      $$OfflineAssignmentsTableTableManager(_db, _db.offlineAssignments);
 }

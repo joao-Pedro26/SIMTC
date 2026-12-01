@@ -146,6 +146,41 @@ void main() {
     expect(p.cnhExpiration, isNull);
   });
 
+  test('guarda o startTime da avaliação idêntico à string recebida', () {
+    const start = '2026-11-20T13:05:00.123Z';
+    final p = SessionParticipant.fromJson(
+      json(assessment: {'score': 60, 'startTime': start}),
+      sessionId: 'sess-1',
+    );
+
+    expect(p.assessmentStartTime, start);
+    expect(p.offlinePending, isFalse);
+  });
+
+  test('sem avaliação, o início dela é nulo', () {
+    final p = SessionParticipant.fromJson(json(), sessionId: 'sess-1');
+
+    expect(p.assessmentStartTime, isNull);
+  });
+
+  test('fromRow lê de volta o início da avaliação', () {
+    final row = Participant(
+      id: 'tp-1',
+      sessionId: 'sess-1',
+      name: 'Ana Paula Ribeiro',
+      cpf: '042.118.***-**',
+      participationType: 'TEORICA_E_PRATICA',
+      status: 'NAO_RECOMENDADO',
+      assessmentStartTime: '2026-11-20T13:05:00.123Z',
+      cachedAt: DateTime(2026, 9, 23, 9),
+    );
+
+    final p = SessionParticipant.fromRow(row);
+
+    expect(p.assessmentStartTime, '2026-11-20T13:05:00.123Z');
+    expect(p.offlinePending, isFalse);
+  });
+
   group('maskCpf', () {
     test('mantém só os 6 primeiros dígitos, com pontuação ou sem', () {
       expect(maskCpf('04211899001'), '042.118.***-**');
