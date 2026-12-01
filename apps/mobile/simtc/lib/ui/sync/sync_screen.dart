@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../data/repositories/auth_repository.dart';
+import '../../data/repositories/participant_repository.dart';
 import '../../data/services/assessment_sync_service.dart';
 import '../../data/services/connectivity_service.dart';
 import '../../data/services/local/app_database.dart';
@@ -23,12 +26,14 @@ import 'sync_queue_labels.dart';
 
 /// Tela 1.9 — aba "Sincronizar" (quadro "2h" do canvas, Fase 5A).
 ///
-/// Mostra a fila de envio do consultor logado. O envio é automático; os
-/// botões "Sincronizar agora" e "Tentar novamente" só adiantam a próxima
-/// tentativa (decisão de 29/09/2026), e o "Descartar" tira da fila o que o
-/// servidor recusou (decisão de 01/10/2026). Não tem ViewModel própria: o
-/// estado é todo do `AssessmentSyncService`, que o app inteiro compartilha, e
-/// as regras de texto estão em `sync_queue_labels.dart`.
+/// Mostra a fila de envio do consultor logado e as atribuições que ele fez sem
+/// internet (aguardando, ou recusadas pelo servidor até o "OK"). O envio é
+/// automático; os botões "Sincronizar agora" e "Tentar novamente" só adiantam
+/// a próxima tentativa (decisão de 29/09/2026), e o "Descartar" tira da fila o
+/// que o servidor recusou (decisão de 01/10/2026). Não tem ViewModel própria:
+/// o estado da fila é todo do `AssessmentSyncService`, que o app inteiro
+/// compartilha (as reservas vêm do banco, por `_AssignmentsScope`), e as
+/// regras de texto estão em `sync_queue_labels.dart`.
 class SyncScreen extends StatelessWidget {
   const SyncScreen({super.key, this.clock});
 
@@ -46,7 +51,17 @@ class SyncScreen extends StatelessWidget {
       children: [
         _buildHeader(sync, now, tablet: tablet),
         Expanded(
-          child: _buildList(context, sync, queue, isOffline, now, tablet: tablet),
+          child: _AssignmentsScope(
+            builder: (context, assignments) => _buildList(
+              context,
+              sync,
+              queue,
+              assignments,
+              isOffline,
+              now,
+              tablet: tablet,
+            ),
+          ),
         ),
       ],
     );
@@ -83,10 +98,19 @@ class SyncScreen extends StatelessWidget {
     BuildContext context,
     AssessmentSyncService sync,
     List<LocalAssessment> queue,
+    List<OfflineAssignment> assignments,
     bool isOffline,
     DateTime now, {
     required bool tablet,
   }) {
+    final waiting = [
+      for (final a in assignments)
+        if (a.status == OfflineAssignmentStatus.pending) a,
+    ];
+    final refused = [
+      for (final a in assignments)
+        if (a.status == OfflineAssignmentStatus.refused) a,
+    ];
     return LayoutBuilder(
       builder: (context, constraints) {
         final side = tablet
@@ -106,11 +130,29 @@ class SyncScreen extends StatelessWidget {
             if (isOffline && queue.isNotEmpty) _buildOfflineCard(queue.length),
             if (!isOffline && queue.isNotEmpty && sync.isWaitingForCatalog)
               _buildCatalogNotice(),
-            if (queue.isEmpty)
+            // "Tudo em dia" só sem nada a enviar: nem avaliação na fila, nem
+            // reserva aguardando ou recusada esperando o "OK".
+            if (queue.isEmpty && assignments.isEmpty)
               _buildEmpty()
-            else
-              _buildQueue(context, sync, queue, isOffline, now),
-            _buildSyncNow(sync, queue, isOffline),
+            else ...[
+              if (queue.isNotEmpty)
+                _buildQueue(context, sync, queue, isOffline, now),
+              if (waiting.isNotEmpty)
+                _buildAssignmentSection(
+                  'Atribuições aguardando internet',
+                  [for (final a in waiting) _buildWaitingItem(a)],
+                ),
+              if (refused.isNotEmpty)
+                _buildAssignmentSection(
+                  'Atribuições recusadas',
+                  [for (final a in refused) _buildRefusedItem(context, a)],
+                ),
+            ],
+            _buildSyncNow(
+              sync,
+              hasWork: queue.isNotEmpty || waiting.isNotEmpty,
+              isOffline: isOffline,
+            ),
           ],
         );
       },
@@ -280,6 +322,121 @@ class SyncScreen extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  /// Uma seção de reservas, no formato de "Pendentes": título e linhas entre
+  /// bordas.
+  Widget _buildAssignmentSection(String title, List<Widget> rows) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.xl,
+            AppSpacing.md + 3,
+            AppSpacing.xl,
+            AppSpacing.md + 3,
+          ),
+          child: Semantics(
+            header: true,
+            child: Text(title, style: AppTypography.sectionTitle),
+          ),
+        ),
+        DecoratedBox(
+          decoration: const BoxDecoration(
+            border: Border.symmetric(horizontal: BorderSide(color: AppColors.border)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: rows,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// A linha de uma reserva: nome, o que ela é e a pílula da situação.
+  Widget _buildAssignmentRow(
+    OfflineAssignment assignment, {
+    required String meta,
+    required Widget pill,
+    Widget? action,
+  }) {
+    final name = assignment.participantName.trim();
+    return Container(
+      key: ValueKey('sync-assignment-${assignment.participantId}'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xl,
+        vertical: AppSpacing.md + 3,
+      ),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.surfaceMuted)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name.isEmpty ? 'Participante' : name,
+                      style: AppTypography.cardTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: AppSpacing.xs + 1),
+                    Text(meta, style: AppTypography.meta),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              pill,
+            ],
+          ),
+          if (action != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            action,
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWaitingItem(OfflineAssignment assignment) {
+    return _buildAssignmentRow(
+      assignment,
+      meta: 'Atribuição · será confirmada quando a internet voltar',
+      pill: const StatusChip(
+        label: 'Aguardando',
+        icon: AppIcons.pending,
+        tone: StatusTone.neutral,
+      ),
+    );
+  }
+
+  /// "OK" reconhece a recusa e apaga a reserva do aparelho.
+  Widget _buildRefusedItem(BuildContext context, OfflineAssignment assignment) {
+    return _buildAssignmentRow(
+      assignment,
+      meta: 'Recusada: ${assignmentRefusalReason(assignment.refusalCode)}',
+      pill: const StatusChip(
+        label: 'Recusada',
+        icon: AppIcons.sendFailed,
+        tone: StatusTone.danger,
+      ),
+      action: AppTextButton(
+        label: 'OK',
+        alignStart: true,
+        onPressed: () => unawaited(
+          context
+              .read<ParticipantRepository>()
+              .dismissRefusedAssignment(assignment.participantId),
+        ),
+      ),
     );
   }
 
@@ -453,10 +610,10 @@ class SyncScreen extends StatelessWidget {
   }
 
   Widget _buildSyncNow(
-    AssessmentSyncService sync,
-    List<LocalAssessment> queue,
-    bool isOffline,
-  ) {
+    AssessmentSyncService sync, {
+    required bool hasWork,
+    required bool isOffline,
+  }) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.lg, AppSpacing.xl, 0),
       child: Column(
@@ -467,7 +624,7 @@ class SyncScreen extends StatelessWidget {
             icon: AppIcons.sync,
             size: AppCtaSize.large,
             isLoading: sync.isSending,
-            onPressed: isOffline || queue.isEmpty ? null : sync.syncNow,
+            onPressed: isOffline || !hasWork ? null : sync.syncNow,
           ),
           if (isOffline) ...[
             const SizedBox(height: AppSpacing.sm + 2),
@@ -481,6 +638,52 @@ class SyncScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// As reservas offline do usuário logado (pendentes e recusadas), lidas do
+/// banco. Reassina se o usuário mudar; sem usuário, a lista é vazia.
+class _AssignmentsScope extends StatefulWidget {
+  const _AssignmentsScope({required this.builder});
+
+  final Widget Function(BuildContext context, List<OfflineAssignment> assignments)
+      builder;
+
+  @override
+  State<_AssignmentsScope> createState() => _AssignmentsScopeState();
+}
+
+class _AssignmentsScopeState extends State<_AssignmentsScope> {
+  StreamSubscription<List<OfflineAssignment>>? _subscription;
+  String? _userId;
+  bool _subscribed = false;
+  List<OfflineAssignment> _assignments = const [];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final userId = context.watch<AuthRepository>().currentUser?.id;
+    if (_subscribed && userId == _userId) return;
+
+    _subscribed = true;
+    _userId = userId;
+    _subscription?.cancel();
+    _subscription = null;
+    _assignments = const [];
+    if (userId == null) return;
+    _subscription = context
+        .read<ParticipantRepository>()
+        .watchOfflineAssignments(userId)
+        .listen((rows) => setState(() => _assignments = rows));
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _assignments);
 }
 
 /// "Descartar" de um item que o servidor recusou (decisão de 01/10/2026 — não

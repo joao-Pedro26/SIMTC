@@ -79,6 +79,8 @@ void main() {
     String name = 'Carlos Eduardo Nunes',
     String status = 'EM_AVALIACAO',
     String? assignedConsultantId,
+    double? score,
+    String? assessmentStartTime,
   }) async {
     await db.into(db.sessions).insert(
           SessionsCompanion.insert(
@@ -100,6 +102,8 @@ void main() {
             participationType: 'TEORICA_E_PRATICA',
             status: status,
             assignedConsultantId: Value(assignedConsultantId),
+            score: Value(score),
+            assessmentStartTime: Value(assessmentStartTime),
             cachedAt: DateTime(2026, 9, 25, 8),
           ),
         );
@@ -269,6 +273,50 @@ void main() {
       expect(vm.isStarted, isTrue);
       final draft = await db.select(db.localAssessments).getSingle();
       expect(draft.syncStatus, LocalSyncStatus.draft);
+    });
+
+    test(
+        'reavaliação sem internet: a reserva fica só no aparelho (pendingOffline) '
+        'e a avaliação começa mesmo assim', () async {
+      await seedParticipant(
+        status: 'NAO_RECOMENDADO',
+        score: 55,
+        assessmentStartTime: '2026-09-20T13:05:00.123Z',
+      );
+      await seedCatalog();
+      when(() => api.post<Map<String, dynamic>>(assignPath, data: any(named: 'data')))
+          .thenThrow(const ApiException(message: 'Sem conexão', isNetworkError: true));
+      final offlineRepository = ParticipantRepository(
+        apiClient: api,
+        database: db,
+        currentUserId: () => 'user-1',
+      );
+      final vm = ChecklistViewModel(
+        sessionId: 'sess-1',
+        participantId: 'tp-1',
+        ownerUserId: 'user-1',
+        consultantId: 'c-eu',
+        consultantName: 'Carla Souza',
+        assessmentRepository: assessmentRepository,
+        participantRepository: offlineRepository,
+        catalogRepository: catalogRepository,
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      await vm.start();
+
+      expect(vm.isStarted, isTrue);
+      expect(vm.message, isNull);
+      final reservation = await db.select(db.offlineAssignments).getSingle();
+      expect(reservation.status, OfflineAssignmentStatus.pending);
+      expect(reservation.knownAssessmentStartTime, '2026-09-20T13:05:00.123Z');
+      expect(vm.participant?.offlinePending, isTrue);
+      expect(vm.canUnassign, isTrue,
+          reason: 'desatribuir uma reserva pendente é local');
+      expect(vm.isOfflinePending, isTrue);
+      // Sem rede, nem tenta baixar a sessão de novo.
+      verifyNever(() => api.get<Map<String, dynamic>>(any()));
     });
 
     test(

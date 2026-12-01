@@ -140,3 +140,27 @@ LocalAssessment queuedAssessment(
     lastError: lastError,
   );
 }
+
+/// Uma reserva offline do usuário `u1`, do jeito que o `ParticipantRepository`
+/// guarda.
+OfflineAssignment offlineAssignment(
+  String participantId, {
+  String participantName = 'Carlos Eduardo Nunes',
+  String sessionId = 'sess-1',
+  String ownerUserId = 'u1',
+  OfflineAssignmentStatus status = OfflineAssignmentStatus.pending,
+  String? refusalCode,
+}) {
+  return OfflineAssignment(
+    participantId: participantId,
+    sessionId: sessionId,
+    ownerUserId: ownerUserId,
+    consultantId: 'c-eu',
+    consultantName: 'Carla Souza',
+    participantName: participantName,
+    status: status,
+    refusalCode: refusalCode,
+    createdAt: DateTime(2026, 12, 1, 9),
+    attemptCount: 0,
+  );
+}

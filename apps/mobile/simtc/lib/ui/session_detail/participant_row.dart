@@ -101,6 +101,9 @@ class ParticipantRow extends StatelessWidget {
     );
   }
 
+  /// A fatia da largura da linha que o chip pode ocupar antes de quebrar.
+  static const double _chipMaxShare = 0.55;
+
   Widget _buildHeader() {
     return Padding(
       // Com o menu, o recuo da direita encolhe: é o ícone do ⋮, e não a área
@@ -110,18 +113,27 @@ class ParticipantRow extends StatelessWidget {
         left: horizontalInset,
         right: menu == null ? horizontalInset : horizontalInset - AppSpacing.md,
       ),
-      child: Row(
-        children: [
-          Expanded(child: _buildIdentity()),
-          const SizedBox(width: AppSpacing.md),
-          chip,
-          if (menu != null)
-            menu!
-          else if (onTap != null) ...[
-            const SizedBox(width: AppSpacing.xs),
-            const Icon(AppIcons.chevronRight, size: 24, color: AppColors.text3),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            Expanded(child: _buildIdentity()),
+            const SizedBox(width: AppSpacing.md),
+            // Um chip longo ("Avaliando · você · aguardando internet") quebra
+            // em duas linhas em vez de empurrar o nome e estourar a linha.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: constraints.maxWidth * _chipMaxShare,
+              ),
+              child: chip,
+            ),
+            if (menu != null)
+              menu!
+            else if (onTap != null) ...[
+              const SizedBox(width: AppSpacing.xs),
+              const Icon(AppIcons.chevronRight, size: 24, color: AppColors.text3),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

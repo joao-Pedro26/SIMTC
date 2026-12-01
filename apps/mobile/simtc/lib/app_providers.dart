@@ -22,6 +22,14 @@ import 'data/services/local/app_database.dart';
 import 'data/services/local/token_storage.dart';
 import 'ui/update/update_viewmodel.dart';
 
+/// A atualização do app só roda com a fila ociosa: nada sendo enviado, nenhuma
+/// avaliação aguardando envio e nenhuma reserva offline pendente. Itens
+/// recusados (avaliação `error`, reserva `refused`) não bloqueiam.
+bool isAssessmentQueueIdle(AssessmentSyncService sync) =>
+    !sync.isSending &&
+    !sync.hasPendingAssignments &&
+    !sync.queue.any((item) => item.syncStatus == LocalSyncStatus.pendingSync);
+
 /// Dependências vivas do app, criadas uma única vez na abertura.
 ///
 /// O `ApiClient` recebe do `AuthSession` as funções de leitura e gravação de
@@ -108,12 +116,8 @@ class AppDependencies {
     final updateViewModel = UpdateViewModel(
       service: AppUpdateService(manifestUrl: AppConfig.updateManifestUrl),
       isOnline: () => connectivityService.isOnline,
-      // A atualização só roda com a fila ociosa: nada sendo enviado e nenhuma
-      // avaliação aguardando envio. Itens recusados (error) não bloqueiam.
-      isQueueIdle: () =>
-          !assessmentSyncService.isSending &&
-          !assessmentSyncService.queue
-              .any((item) => item.syncStatus == LocalSyncStatus.pendingSync),
+      // A atualização só roda com a fila ociosa ([isAssessmentQueueIdle]).
+      isQueueIdle: () => isAssessmentQueueIdle(assessmentSyncService),
       queueChanges: assessmentSyncService,
       connectivityChanges: connectivityService,
       enabled: !kDebugMode || AppConfig.checkUpdatesInDebug,

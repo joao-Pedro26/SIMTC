@@ -16,6 +16,7 @@ void main() {
     double? score,
     String? assessedBy,
     DateTime? assessedAt,
+    bool offlinePending = false,
   }) {
     return SessionParticipant(
       id: id,
@@ -29,6 +30,7 @@ void main() {
       score: score,
       assessedByConsultantId: assessedBy,
       assessedAt: assessedAt,
+      offlinePending: offlinePending,
     );
   }
 
@@ -152,6 +154,21 @@ void main() {
           'Em reavaliação com outro consultor.');
       expect(chipLabelFor(p('3', status: ParticipantStatus.emAvaliacao, assignedTo: eu),
           ParticipantSituation.mine), 'Avaliando · você');
+    });
+
+    test('reserva ainda sem internet: o chip diz que aguarda a conexão', () {
+      final nova = p('1',
+          status: ParticipantStatus.emAvaliacao, assignedTo: eu, offlinePending: true);
+      final reavaliacao = p('2',
+          status: ParticipantStatus.emAvaliacao,
+          assignedTo: eu,
+          score: 62,
+          offlinePending: true);
+
+      expect(chipLabelFor(nova, ParticipantSituation.mine),
+          'Avaliando · você · aguardando internet');
+      expect(chipLabelFor(reavaliacao, ParticipantSituation.mine),
+          'Reavaliando · você · aguardando internet');
     });
 
     test('o score é arredondado como no painel web', () {

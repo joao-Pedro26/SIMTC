@@ -13,6 +13,7 @@ import '../../data/repositories/participant_repository.dart';
 import '../../data/repositories/session_consultant_repository.dart';
 import '../../data/repositories/session_repository.dart';
 import '../../data/services/connectivity_service.dart';
+import '../../data/services/local/app_database.dart' show OfflineAssignment;
 import '../../router.dart';
 import '../core/cnh_labels.dart';
 import '../core/date_labels.dart';
@@ -37,6 +38,7 @@ import '../core/widgets/skeleton.dart';
 import '../core/widgets/status_chip.dart';
 import '../core/widgets/sync_status_indicator.dart';
 import '../sessions/session_status_style.dart';
+import '../sync/sync_queue_labels.dart';
 import 'participant_filter.dart';
 import 'participant_row.dart';
 import 'reveal_flash.dart';
@@ -712,6 +714,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
               padding: EdgeInsets.fromLTRB(_inset, AppSpacing.md, _inset, 0),
               child: notice,
             ),
+          for (final refused in _viewModel.refusedAssignments)
+            _buildRefusedNotice(refused),
           _buildListHeader(isOffline),
           if (visible.isEmpty)
             _buildEmpty()
@@ -727,6 +731,34 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                 child: Text(label, style: AppTypography.meta),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// Reserva feita sem internet que o servidor recusou: o motivo e o "OK" que
+  /// apaga a reserva do aparelho. Um aviso por reserva, fixo até o "OK".
+  Widget _buildRefusedNotice(OfflineAssignment refused) {
+    return Padding(
+      key: ValueKey('recusada-${refused.participantId}'),
+      padding: EdgeInsets.fromLTRB(_inset, AppSpacing.md, _inset, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: InlineNotice(
+              icon: AppIcons.needsReview,
+              tone: NoticeTone.danger,
+              message: assignmentRefusedNotice(refused),
+            ),
+          ),
+          AppTextButton(
+            label: 'OK',
+            alignStart: true,
+            onPressed: () =>
+                _viewModel.dismissRefusedAssignment(refused.participantId),
+          ),
         ],
       ),
     );
@@ -766,7 +798,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     }
 
     // ADMIN sem conexão, numa sessão que ainda aceita mudanças: o aviso do
-    // canvas "1f". Cobre também o "Atribuir a mim", que fica desabilitado.
+    // canvas "1f". O "Atribuir a mim" segue valendo offline (reserva local).
     if (isOffline && _viewModel.adminActionsAllowed) {
       return const InlineNotice(
         icon: AppIcons.offline,
@@ -815,8 +847,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
           return const InlineNotice(
             icon: AppIcons.offline,
             tone: NoticeTone.warning,
-            message: 'Sem conexão: dá para ver a lista e abrir quem já é seu, '
-                'mas atribuir precisa de internet.',
+            message: 'Sem conexão: dá para atribuir e avaliar. A atribuição é '
+                'confirmada quando a internet voltar — se outro consultor '
+                'pegar a pessoa antes, ela é recusada.',
           );
         }
         return null;
@@ -947,7 +980,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
             : AppColors.border,
         onTap: _tapActionFor(participant),
         action: _viewModel.canAssign(participant)
-            ? _buildAssignButton(participant, isOffline)
+            ? _buildAssignButton(participant)
             : null,
         menu: _viewModel.showsAdminMenu(participant)
             ? _buildAdminMenu(participant, isOffline)
@@ -1038,7 +1071,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     return null;
   }
 
-  Widget _buildAssignButton(SessionParticipant participant, bool isOffline) {
+  Widget _buildAssignButton(SessionParticipant participant) {
     final assigning = _viewModel.assigningParticipantId;
 
     return AppCtaButton(
@@ -1046,8 +1079,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
       label: 'Atribuir a mim',
       icon: AppIcons.assign,
       isLoading: assigning == participant.id,
-      // Um de cada vez, e nunca offline: a reserva é feita no servidor.
-      onPressed: isOffline || assigning != null
+      // Um de cada vez. Offline também vale: o repositório guarda a reserva no
+      // aparelho (só `canAssign`, a regra do app, chega aqui) e o servidor a
+      // confirma quando a internet voltar.
+      onPressed: assigning != null
           ? null
           : () => _viewModel.assign(participant.id),
     );

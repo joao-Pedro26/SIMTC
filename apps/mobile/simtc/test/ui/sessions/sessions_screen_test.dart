@@ -1141,6 +1141,8 @@ void main() {
         .thenAnswer((_) async => const Success(0));
     when(() => assessments.watchSessionAssessments('sess-1', 'u1'))
         .thenAnswer((_) => Stream.value(const <LocalAssessment>[]));
+    when(() => participants.watchOfflineAssignments(any()))
+        .thenAnswer((_) => Stream.value(const <OfflineAssignment>[]));
 
     final router = createRouter(auth, initialLocation: AppRoutes.home);
     addTearDown(router.dispose);
@@ -1177,6 +1179,9 @@ void main() {
       '"Sincronizar" na navbar e o indicador do cabeçalho abrem a aba, e '
       '"Sessões" volta', (tester) async {
     when(() => auth.isAuthenticated).thenReturn(true);
+    final participants = _MockParticipantRepository();
+    when(() => participants.watchOfflineAssignments(any()))
+        .thenAnswer((_) => Stream.value(const <OfflineAssignment>[]));
     final router = createRouter(auth, initialLocation: AppRoutes.home);
     addTearDown(router.dispose);
 
@@ -1185,6 +1190,7 @@ void main() {
         providers: [
           Provider<SessionRepository>.value(value: repository),
           Provider<AssessmentCatalogRepository>.value(value: catalog),
+          Provider<ParticipantRepository>.value(value: participants),
           ChangeNotifierProvider<AuthRepository>.value(value: auth),
           ChangeNotifierProvider<ConnectivityService>.value(value: connectivity),
           ChangeNotifierProvider<AssessmentSyncService>.value(

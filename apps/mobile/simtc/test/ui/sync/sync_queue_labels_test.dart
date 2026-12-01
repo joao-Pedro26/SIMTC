@@ -66,4 +66,15 @@ void main() {
         'Última sincronização hoje 07:12');
     expect(lastSyncLabel(null, agora), 'Nenhuma avaliação enviada ainda');
   });
+
+  test('o motivo da recusa da atribuição, pelo código do servidor', () {
+    expect(assignmentRefusalReason('TAKEN'),
+        'outro consultor ficou com o participante');
+    expect(assignmentRefusalReason('ALREADY_ASSESSED'),
+        'o participante foi avaliado por outro consultor');
+    expect(assignmentRefusalReason('SESSION_CLOSED'),
+        'o treinamento não aceita mais avaliações');
+    expect(assignmentRefusalReason('NOT_ASSESSABLE'), 'recusada pelo servidor');
+    expect(assignmentRefusalReason(null), 'recusada pelo servidor');
+  });
 }

@@ -43,6 +43,7 @@ import 'package:simtc/ui/session_detail/session_detail_screen.dart';
 import 'package:simtc/ui/session_edit/session_edit_screen.dart';
 import 'package:simtc/utils/result.dart';
 
+import '../../support/fake_assessment_sync_service.dart';
 import '../../support/fake_ibge_city_service.dart';
 import '../../support/a11y.dart';
 import '../../support/ripple.dart';
@@ -75,6 +76,7 @@ void main() {
   late StreamController<List<SessionParticipant>> participantsStream;
   late StreamController<List<LocalAssessment>> localStream;
   late StreamController<List<SessionConsultant>> consultantsStream;
+  late StreamController<List<OfflineAssignment>> assignmentsStream;
 
   const carla = SessionConsultant(id: 'c-resp', name: 'Carla Mendes');
   const rafael = SessionConsultant(id: 'c-outro', name: 'Rafael Lima');
@@ -130,6 +132,7 @@ void main() {
     // Longe no futuro: o relógio da tela é o real, e a linha padrão não pode
     // virar "vencida" com o tempo.
     String? cnhExpiration = '2099-03-12',
+    bool offlinePending = false,
   }) {
     return SessionParticipant(
       id: id,
@@ -143,6 +146,7 @@ void main() {
       assignedConsultantId: assignedTo,
       assignedConsultantName: assignedName,
       score: score,
+      offlinePending: offlinePending,
     );
   }
 
@@ -158,6 +162,7 @@ void main() {
     participantsStream = StreamController<List<SessionParticipant>>.broadcast();
     localStream = StreamController<List<LocalAssessment>>.broadcast();
     consultantsStream = StreamController<List<SessionConsultant>>.broadcast();
+    assignmentsStream = StreamController<List<OfflineAssignment>>.broadcast();
 
     when(() => sessions.watchSession('sess-1'))
         .thenAnswer((_) => sessionStream.stream);
@@ -172,6 +177,10 @@ void main() {
         .thenAnswer((_) => localStream.stream);
     when(() => participants.syncSession('sess-1'))
         .thenAnswer((_) async => const Success(0));
+    when(() => participants.watchOfflineAssignments(any()))
+        .thenAnswer((_) => assignmentsStream.stream);
+    when(() => participants.dismissRefusedAssignment(any()))
+        .thenAnswer((_) async {});
     when(() => auth.currentUser).thenReturn(consultora);
     when(() => auth.isAuthenticated).thenReturn(true);
     when(() => catalog.loadCatalog(sessionId: any(named: 'sessionId')))
@@ -197,6 +206,7 @@ void main() {
     participantsStream.close();
     localStream.close();
     consultantsStream.close();
+    assignmentsStream.close();
     connectivity.dispose();
   });
 
@@ -392,21 +402,104 @@ void main() {
     expect(find.text('Participante atribuído a você.'), findsOneWidget);
   });
 
-  testWidgets('offline, "Atribuir a mim" fica desabilitado e o aviso explica',
+  testWidgets(
+      'offline, "Atribuir a mim" fica habilitado e o aviso explica a regra',
       (tester) async {
     await goOffline();
+    when(() => participants.assign('2',
+            consultantId: 'c-eu', consultantName: 'Carla Souza'))
+        .thenAnswer((_) async => const Success(AssignOutcome.pendingOffline));
 
     await show(tester, withParticipants: [
       participant('2', 'Carlos Eduardo Nunes'),
     ]);
 
     final button = tester.widget<AppCtaButton>(find.byType(AppCtaButton));
-    expect(button.onPressed, isNull);
+    expect(button.onPressed, isNotNull);
     expect(
-      find.text('Sem conexão: dá para ver a lista e abrir quem já é seu, '
-          'mas atribuir precisa de internet.'),
+      find.text('Sem conexão: dá para atribuir e avaliar. A atribuição é '
+          'confirmada quando a internet voltar — se outro consultor pegar a '
+          'pessoa antes, ela é recusada.'),
       findsOneWidget,
     );
+
+    await tester.tap(find.text('Atribuir a mim'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 750));
+
+    expect(
+      find.text('Atribuído a você. Sem internet: será confirmado quando a '
+          'conexão voltar.'),
+      findsOneWidget,
+    );
+    // Sem rede e com a reserva só no aparelho, não há o que baixar de novo.
+    verify(() => participants.syncSession('sess-1')).called(1);
+  });
+
+  testWidgets(
+      'offline, quem a regra offline não aceita continua sem o botão',
+      (tester) async {
+    await goOffline();
+
+    await show(tester, withParticipants: [
+      participant('2', 'Carlos Eduardo Nunes'),
+    ], withSession: session(status: SessionStatus.planejado, responsible: 'c-2'));
+
+    expect(find.text('Atribuir a mim'), findsNothing);
+  });
+
+  testWidgets('reserva aguardando internet: chip "Avaliando · você · aguardando '
+      'internet" e "Reavaliando · …" com nota anterior', (tester) async {
+    await show(tester, withParticipants: [
+      participant('1', 'Ana Paula Ribeiro',
+          status: ParticipantStatus.emAvaliacao,
+          assignedTo: 'c-eu',
+          offlinePending: true),
+      participant('2', 'Bruno Lima',
+          status: ParticipantStatus.emAvaliacao,
+          assignedTo: 'c-eu',
+          score: 55,
+          offlinePending: true),
+    ]);
+
+    expect(find.text('Avaliando · você · aguardando internet'), findsOneWidget);
+    expect(find.text('Reavaliando · você · aguardando internet'), findsOneWidget);
+  });
+
+  testWidgets(
+      'reserva recusada desta sessão vira aviso com o motivo, e "OK" a apaga',
+      (tester) async {
+    await show(tester, withParticipants: [
+      participant('2', 'Carlos Eduardo Nunes',
+          status: ParticipantStatus.emAvaliacao,
+          assignedTo: 'c-2',
+          assignedName: 'Rafael Lima'),
+    ]);
+    assignmentsStream.add([
+      offlineAssignment('2',
+          participantName: 'Carlos Eduardo Nunes',
+          status: OfflineAssignmentStatus.refused,
+          refusalCode: 'TAKEN'),
+      offlineAssignment('9',
+          participantName: 'De Outra Sessão',
+          sessionId: 'outra',
+          status: OfflineAssignmentStatus.refused,
+          refusalCode: 'TAKEN'),
+    ]);
+    await tester.pump();
+
+    expect(
+      find.text('Sua atribuição de Carlos Eduardo Nunes foi recusada: outro '
+          'consultor ficou com o participante'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('De Outra Sessão'), findsNothing);
+
+    await tester.tap(find.text('OK'));
+    await tester.pump();
+
+    verify(() => participants.dismissRefusedAssignment('2')).called(1);
   });
 
   testWidgets('sessão planejada não oferece "Atribuir a mim"', (tester) async {

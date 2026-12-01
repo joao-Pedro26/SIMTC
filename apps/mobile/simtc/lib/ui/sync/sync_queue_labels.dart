@@ -59,3 +59,18 @@ String queueCountLabel(int count) =>
 String lastSyncLabel(DateTime? at, DateTime now) => at == null
     ? 'Nenhuma avaliação enviada ainda'
     : 'Última sincronização ${momentLabel(at, now)}';
+
+/// Por que o servidor recusou a atribuição feita sem internet, pelo `code` que
+/// ele devolve — o texto do servidor não vai para a tela (o aparelho mais
+/// antigo pode guardar outro). Código novo ou ausente cai no último.
+String assignmentRefusalReason(String? code) => switch (code) {
+      'TAKEN' => 'outro consultor ficou com o participante',
+      'ALREADY_ASSESSED' => 'o participante foi avaliado por outro consultor',
+      'SESSION_CLOSED' => 'o treinamento não aceita mais avaliações',
+      _ => 'recusada pelo servidor',
+    };
+
+/// O aviso do detalhe da sessão para uma reserva recusada.
+String assignmentRefusedNotice(OfflineAssignment assignment) =>
+    'Sua atribuição de ${assignment.participantName} foi recusada: '
+    '${assignmentRefusalReason(assignment.refusalCode)}';

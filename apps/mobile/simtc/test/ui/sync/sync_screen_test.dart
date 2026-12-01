@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:provider/provider.dart';
+import 'package:simtc/data/models/auth_user.dart';
+import 'package:simtc/data/repositories/auth_repository.dart';
+import 'package:simtc/data/repositories/participant_repository.dart';
 import 'package:simtc/data/services/assessment_sync_service.dart';
 import 'package:simtc/data/services/connectivity_service.dart';
 import 'package:simtc/data/services/local/app_database.dart';
@@ -19,13 +24,39 @@ import '../../support/fake_assessment_sync_service.dart';
 
 class _MockConnectivity extends Mock implements Connectivity {}
 
+class _MockParticipantRepository extends Mock implements ParticipantRepository {}
+
+class _MockAuthRepository extends Mock implements AuthRepository {}
+
 void main() {
   late ConnectivityService connectivity;
   late FakeAssessmentSyncService sync;
+  late _MockParticipantRepository participants;
+  late _MockAuthRepository auth;
+  late StreamController<List<OfflineAssignment>> assignmentsStream;
   final agora = DateTime(2026, 9, 29, 9);
 
-  setUp(() => connectivity = ConnectivityService());
-  tearDown(() => connectivity.dispose());
+  setUp(() {
+    connectivity = ConnectivityService();
+    participants = _MockParticipantRepository();
+    auth = _MockAuthRepository();
+    assignmentsStream = StreamController<List<OfflineAssignment>>.broadcast();
+    when(() => auth.currentUser).thenReturn(const AuthUser(
+      id: 'u1',
+      name: 'Carla Souza',
+      email: 'carla@simtc.com.br',
+      role: AppUserRole.consultant,
+      consultantId: 'c-eu',
+    ));
+    when(() => participants.watchOfflineAssignments('u1'))
+        .thenAnswer((_) => assignmentsStream.stream);
+    when(() => participants.dismissRefusedAssignment(any()))
+        .thenAnswer((_) async {});
+  });
+  tearDown(() {
+    connectivity.dispose();
+    assignmentsStream.close();
+  });
 
   Future<void> goOffline() async {
     final plugin = _MockConnectivity();
@@ -45,6 +76,8 @@ void main() {
     Set<String> sendingIds = const {},
     DateTime? lastSyncedAt,
     bool waitingForCatalog = false,
+    bool hasPendingAssignments = false,
+    List<OfflineAssignment> assignments = const [],
     Size size = const Size(420, 1600),
     FormFactor formFactor = FormFactor.phone,
   }) async {
@@ -58,6 +91,7 @@ void main() {
       sendingIds: sendingIds,
       lastSyncedAt: lastSyncedAt,
       waitingForCatalog: waitingForCatalog,
+      hasPendingAssignments: hasPendingAssignments,
     );
     final router = GoRouter(
       initialLocation: AppRoutes.sync,
@@ -84,6 +118,8 @@ void main() {
         providers: [
           ChangeNotifierProvider<AssessmentSyncService>.value(value: sync),
           ChangeNotifierProvider<ConnectivityService>.value(value: connectivity),
+          Provider<ParticipantRepository>.value(value: participants),
+          ChangeNotifierProvider<AuthRepository>.value(value: auth),
         ],
         child: FormFactorScope(
           formFactor: formFactor,
@@ -91,6 +127,9 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
+    assignmentsStream.add(assignments);
+    await tester.pump();
     await tester.pump();
   }
 
@@ -114,6 +153,77 @@ void main() {
     await pump(tester, queue: filaDoCanvas());
 
     await expectAccessibleTargets(tester);
+  });
+
+  group('reservas offline (atribuições aguardando internet)', () {
+    testWidgets('sem reservas, a seção não aparece e o vazio segue como hoje',
+        (tester) async {
+      await pump(tester);
+
+      expect(find.text('Atribuições aguardando internet'), findsNothing);
+      expect(find.text('Atribuições recusadas'), findsNothing);
+      expect(find.text('Nenhuma avaliação na fila'), findsOneWidget);
+    });
+
+    testWidgets(
+        'pendente: nome e "aguardando", e a aba não diz que tudo chegou ao '
+        'servidor', (tester) async {
+      await pump(
+        tester,
+        hasPendingAssignments: true,
+        assignments: [offlineAssignment('tp-1', participantName: 'Ana Paula Ribeiro')],
+      );
+
+      expect(find.text('Atribuições aguardando internet'), findsOneWidget);
+      expect(find.text('Ana Paula Ribeiro'), findsOneWidget);
+      expect(find.text('Aguardando'), findsOneWidget);
+      expect(find.byKey(const Key('sync-empty')), findsNothing);
+      expect(find.textContaining('Tudo o que você confirmou'), findsNothing);
+      // "Sincronizar agora" adianta o envio das reservas também.
+      final button = tester.widget<AppCtaButton>(
+          find.widgetWithText(AppCtaButton, 'Sincronizar agora'));
+      expect(button.onPressed, isNotNull);
+    });
+
+    testWidgets('recusada: nome, motivo por código e "OK" que a apaga',
+        (tester) async {
+      await pump(
+        tester,
+        assignments: [
+          offlineAssignment('tp-1',
+              participantName: 'Ana Paula Ribeiro',
+              status: OfflineAssignmentStatus.refused,
+              refusalCode: 'ALREADY_ASSESSED'),
+        ],
+      );
+
+      expect(find.text('Atribuições recusadas'), findsOneWidget);
+      expect(find.text('Ana Paula Ribeiro'), findsOneWidget);
+      expect(
+        find.text('Recusada: o participante foi avaliado por outro consultor'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('sync-empty')), findsNothing);
+
+      await tester.tap(find.text('OK'));
+      await tester.pump();
+
+      verify(() => participants.dismissRefusedAssignment('tp-1')).called(1);
+    });
+
+    testWidgets('as reservas aparecem junto com as avaliações da fila',
+        (tester) async {
+      await pump(
+        tester,
+        queue: filaDoCanvas(),
+        hasPendingAssignments: true,
+        assignments: [offlineAssignment('tp-9', participantName: 'Marcos Alves')],
+      );
+
+      expect(find.text('Pendentes'), findsOneWidget);
+      expect(find.text('Ana Paula Ribeiro'), findsOneWidget);
+      expect(find.text('Marcos Alves'), findsOneWidget);
+    });
   });
 
   group('"Tentar novamente" e "Descartar" (Fase 8C)', () {

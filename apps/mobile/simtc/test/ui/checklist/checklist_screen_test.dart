@@ -836,6 +836,42 @@ void main() {
     expect(item.enabled, isFalse);
   });
 
+  testWidgets(
+      'sem rede, "Desatribuir participante" fica habilitado numa reserva que '
+      'ainda aguarda a internet (o desatribuir é local)', (tester) async {
+    participantRepository = ParticipantRepository(
+      apiClient: api,
+      database: db,
+      currentUserId: () => 'user-1',
+    );
+    await (db.update(db.participants)..where((t) => t.id.equals('tp-1')))
+        .write(const ParticipantsCompanion(status: Value('PENDENTE')));
+    await db.into(db.offlineAssignments).insert(
+          OfflineAssignmentsCompanion.insert(
+            participantId: 'tp-1',
+            sessionId: 'sess-1',
+            ownerUserId: 'user-1',
+            consultantId: 'c-eu',
+            consultantName: 'Carla Souza',
+            participantName: 'Ana Paula Ribeiro',
+            status: OfflineAssignmentStatus.pending,
+            createdAt: DateTime(2026, 12, 1, 9),
+          ),
+        );
+    await goOffline();
+    await pumpScreen(tester);
+
+    await tester.tap(find.byKey(const Key('checklist-menu')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Disponível quando houver conexão'), findsNothing);
+    final item = tester.widget<PopupMenuItem<Object?>>(find.ancestor(
+      of: find.text('Desatribuir participante'),
+      matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+    ));
+    expect(item.enabled, isTrue);
+  });
+
   testWidgets('sem catálogo no aparelho, avisa e não oferece "Finalizar"',
       (tester) async {
     await db.delete(db.infractionNotes).go();

@@ -60,6 +60,8 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
       'Não foi possível atualizar os participantes.';
   static const String _assignFailed =
       'Não foi possível atribuir o participante. Tente de novo.';
+  static const String _assignedOffline =
+      'Atribuído a você. Sem internet: será confirmado quando a conexão voltar.';
   static const String _startFailed =
       'Não foi possível iniciar a sessão. Tente de novo.';
   static const String _unassignFailed =
@@ -69,11 +71,13 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
   StreamSubscription<List<SessionParticipant>>? _participantsSubscription;
   StreamSubscription<List<LocalAssessment>>? _localSubscription;
   StreamSubscription<List<SessionConsultant>>? _consultantsSubscription;
+  StreamSubscription<List<OfflineAssignment>>? _assignmentsSubscription;
   StreamSubscription<void>? _reconnectSubscription;
 
   TrainingSession? _session;
   List<SessionParticipant> _participants = const [];
   Map<String, LocalAssessment> _local = const {};
+  List<OfflineAssignment> _refused = const [];
   int _consultantCount = 0;
   bool _sessionLoaded = false;
   bool _participantsLoaded = false;
@@ -111,6 +115,10 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
 
   /// Participante que o ADMIN está desatribuindo — só um de cada vez.
   String? get unassigningParticipantId => _unassigningParticipantId;
+
+  /// As reservas offline recusadas pelo servidor, só desta sessão e só do
+  /// usuário logado: o detalhe mostra um aviso para cada uma, até o "OK".
+  List<OfflineAssignment> get refusedAssignments => _refused;
 
   /// Aviso passageiro (SnackBar) — sucesso ou falha de uma ação.
   String? get message => _message;
@@ -178,8 +186,8 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
         : '$_consultantCount consultores';
   }
 
-  /// Há alguém que eu poderia atribuir agora — é quando o aviso de "atribuir
-  /// precisa de internet" faz sentido.
+  /// Há alguém que eu poderia atribuir agora — é quando o aviso de "sem
+  /// conexão: dá para atribuir e avaliar" faz sentido.
   bool get hasPendingToAssign => _participants.any(canAssign);
 
   ParticipantProgress get progress => progressOf(_participants);
@@ -295,6 +303,21 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
       });
     }
 
+    if (ownerUserId != null) {
+      _assignmentsSubscription ??=
+          _participantRepository.watchOfflineAssignments(ownerUserId).listen(
+        (rows) {
+          _refused = [
+            for (final row in rows)
+              if (row.sessionId == sessionId &&
+                  row.status == OfflineAssignmentStatus.refused)
+                row,
+          ];
+          notifyListeners();
+        },
+      );
+    }
+
     // Só o ADMIN vê a contagem de consultores.
     if (isAdmin) {
       _consultantsSubscription ??= _consultantRepository
@@ -366,7 +389,9 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
 
   /// "Atribuir a mim". Depois da resposta, baixa o detalhe de novo: no
   /// sucesso, para ficar com o estado oficial; no conflito, para a linha
-  /// mostrar com quem o participante está.
+  /// mostrar com quem o participante está. Sem internet, a reserva pode ficar
+  /// só no aparelho (`pendingOffline`): não há o que baixar, e o aviso diz
+  /// que a confirmação vem quando a conexão voltar.
   Future<void> assign(String participantId) async {
     final user = _currentUser;
     final consultantId = user?.consultantId;
@@ -385,6 +410,8 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
         consultantName: user.name,
       );
       switch (result) {
+        case Success(data: AssignOutcome.pendingOffline):
+          _message = _assignedOffline;
         case Success():
           _message = 'Participante atribuído a você.';
           resync = true;
@@ -403,6 +430,16 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
 
     // A tela pode ter sido fechada enquanto a resposta ainda viajava.
     if (resync && !_disposed) unawaited(refresh());
+  }
+
+  /// "OK" no aviso de reserva recusada: apaga a reserva do aparelho.
+  Future<void> dismissRefusedAssignment(String participantId) async {
+    try {
+      await _participantRepository.dismissRefusedAssignment(participantId);
+    } catch (_) {
+      // Uma falha do banco local deixa o aviso na tela: o próximo toque tenta
+      // de novo.
+    }
   }
 
   /// "Desatribuir participante" pelo ⋮ do ADMIN: libera quem está em
@@ -501,6 +538,7 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
     _participantsSubscription?.cancel();
     _localSubscription?.cancel();
     _consultantsSubscription?.cancel();
+    _assignmentsSubscription?.cancel();
     _reconnectSubscription?.cancel();
     super.dispose();
   }

@@ -708,7 +708,7 @@ void main() {
     expect(find.text('Reavaliar'), findsNothing);
   });
 
-  testWidgets('sem rede, "Reavaliar" fica desabilitado e diz por quê', (tester) async {
+  testWidgets('sem rede, "Reavaliar" continua habilitado: a reserva é offline', (tester) async {
     await seedParticipant(status: 'NAO_RECOMENDADO', score: 62.5);
     when(() => api.get<Object?>(resultPath)).thenThrow(
       const ApiException(message: 'Sem conexão', isNetworkError: true),
@@ -718,8 +718,8 @@ void main() {
     await pumpResult(tester);
 
     final button = tester.widget<AppCtaButton>(find.widgetWithText(AppCtaButton, 'Reavaliar'));
-    expect(button.onPressed, isNull);
-    expect(find.text('Disponível quando houver conexão'), findsOneWidget);
+    expect(button.onPressed, isNotNull);
+    expect(find.text('Disponível quando houver conexão'), findsNothing);
   });
 
   testWidgets('o X e o "Próximo participante" voltam à tela de origem', (tester) async {
@@ -807,7 +807,7 @@ void main() {
 
     testWidgets(
         'em paisagem, "Reavaliar" fica no fim do painel da esquerda e, sem '
-        'rede, diz por quê', (tester) async {
+        'rede, continua habilitado', (tester) async {
       await seedParticipant(status: 'NAO_RECOMENDADO', score: 62.5);
       when(() => api.get<Object?>(resultPath)).thenThrow(
         const ApiException(message: 'Sem conexão', isNetworkError: true),
@@ -818,14 +818,8 @@ void main() {
 
       final button = find.widgetWithText(AppCtaButton, 'Reavaliar');
       expect(tester.getRect(button).right, 452 - 24);
-      expect(tester.widget<AppCtaButton>(button).onPressed, isNull);
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('result-summary-pane')),
-          matching: find.text('Disponível quando houver conexão'),
-        ),
-        findsOneWidget,
-      );
+      expect(tester.widget<AppCtaButton>(button).onPressed, isNotNull);
+      expect(find.text('Disponível quando houver conexão'), findsNothing);
     });
 
     testWidgets('em paisagem, "Próximo participante" volta à tela de origem',

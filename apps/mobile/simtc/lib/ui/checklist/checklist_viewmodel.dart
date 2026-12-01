@@ -171,6 +171,10 @@ class ChecklistViewModel extends ChangeNotifier {
         participant.isWith(consultantId);
   }
 
+  /// O participante está reservado só no aparelho (sem internet, ainda não
+  /// confirmado): o "Desatribuir participante" é local e não precisa de rede.
+  bool get isOfflinePending => _participant?.offlinePending == true;
+
   /// O "Desatribuir participante" está esperando o backend.
   bool get isUnassigning => _unassigning;
 

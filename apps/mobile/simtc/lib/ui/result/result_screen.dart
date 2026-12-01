@@ -103,9 +103,8 @@ class _ResultScreenState extends State<ResultScreen> {
   double get _inset => context.isTablet ? AppSpacing.xxl : AppSpacing.xl;
 
   Widget _buildScaffold(BuildContext context) {
-    final isOffline = context.watch<ConnectivityService>().isOffline;
     final expanded = context.isExpandedLayout && !_viewModel.isLoading;
-    final footer = expanded ? null : _buildFooter(isOffline);
+    final footer = expanded ? null : _buildFooter();
 
     return Scaffold(
       backgroundColor: AppColors.surface,
@@ -118,7 +117,7 @@ class _ResultScreenState extends State<ResultScreen> {
               leadingIconSize: 26,
               leadingTooltip: 'Fechar',
             ),
-            Expanded(child: expanded ? _buildTwoPanes(isOffline) : _buildBody()),
+            Expanded(child: expanded ? _buildTwoPanes() : _buildBody()),
             if (footer != null) footer,
           ],
         ),
@@ -141,8 +140,8 @@ class _ResultScreenState extends State<ResultScreen> {
 
   /// Tablet em paisagem (quadro "4i"): à esquerda, num painel de 452, a nota,
   /// os avisos, o desempenho e o botão embaixo; à direita, as infrações.
-  Widget _buildTwoPanes(bool isOffline) {
-    final actions = _buildFooterContent(isOffline);
+  Widget _buildTwoPanes() {
+    final actions = _buildFooterContent();
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -534,8 +533,8 @@ class _ResultScreenState extends State<ResultScreen> {
   /// Um botão no máximo: "Próximo participante" logo depois do "Confirmar",
   /// ou "Reavaliar" para quem está em "Não recomendado". Nos outros
   /// casos, o X fecha a tela.
-  Widget? _buildFooter(bool isOffline) {
-    final content = _buildFooterContent(isOffline);
+  Widget? _buildFooter() {
+    final content = _buildFooterContent();
     if (content == null) return null;
     final tablet = context.isTablet;
 
@@ -553,7 +552,7 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
-  Widget? _buildFooterContent(bool isOffline) {
+  Widget? _buildFooterContent() {
     if (_viewModel.isLoading) return null;
 
     final size = context.isTablet ? AppCtaSize.tabletLarge : AppCtaSize.large;
@@ -568,27 +567,15 @@ class _ResultScreenState extends State<ResultScreen> {
         onPressed: () => Navigator.of(context).maybePop(),
       );
     } else if (_viewModel.canReevaluate) {
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AppCtaButton(
-            label: 'Reavaliar',
-            icon: AppIcons.retry,
-            size: size,
-            // O "Iniciar avaliação" do checklist é que reserva o participante,
-            // e isso precisa de rede: sem ela, nem vale abrir o checklist.
-            onPressed: isOffline ? null : _reevaluate,
-          ),
-          if (isOffline) ...[
-            const SizedBox(height: AppSpacing.sm + 2),
-            Text(
-              'Disponível quando houver conexão',
-              style: AppTypography.meta,
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ],
+      content = AppCtaButton(
+        label: 'Reavaliar',
+        icon: AppIcons.retry,
+        size: size,
+        // Vale offline: o "Iniciar avaliação" do checklist reserva o
+        // participante no aparelho (a reserva offline). Se o cache não tiver a
+        // avaliação vista, o repositório devolve o "precisa de internet" de
+        // sempre.
+        onPressed: _reevaluate,
       );
     } else {
       return null;

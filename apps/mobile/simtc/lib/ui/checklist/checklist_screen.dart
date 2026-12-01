@@ -319,7 +319,8 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
 
   /// Menu ⋮ (decisão de 01/10/2026 — não está no canvas): "Descartar
   /// avaliação", com a avaliação iniciada, e "Desatribuir participante", que
-  /// precisa de rede — offline, aparece desabilitado e diz por quê. Com um
+  /// precisa de rede — offline, aparece desabilitado e diz por quê —, a não
+  /// ser numa reserva que ainda aguarda a internet: desfazê-la é local. Com um
   /// desatribuir ou um descarte no ar, o menu não abre.
   Widget _buildMenu(bool isOffline) {
     // Com o desatribuir esperando o backend (de 15 a 35 s com a rede lenta),
@@ -343,6 +344,8 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
       );
     }
 
+    final needsNetwork = isOffline && !_viewModel.isOfflinePending;
+
     return KeyedSubtree(
       key: _menuKey,
       child: SizedBox.square(
@@ -365,8 +368,8 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
             if (_viewModel.canUnassign)
               PopupMenuItem(
                 value: _MenuAction.unassign,
-                enabled: !isOffline,
-                child: isOffline
+                enabled: !needsNetwork,
+                child: needsNetwork
                     ? Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,

@@ -17,6 +17,8 @@ import 'package:simtc/ui/session_detail/participant_filter.dart';
 import 'package:simtc/ui/session_detail/session_detail_viewmodel.dart';
 import 'package:simtc/utils/result.dart';
 
+import '../../support/fake_assessment_sync_service.dart';
+
 class _MockSessionRepository extends Mock implements SessionRepository {}
 
 class _MockParticipantRepository extends Mock implements ParticipantRepository {}
@@ -53,6 +55,7 @@ void main() {
   late StreamController<List<SessionParticipant>> participantsStream;
   late StreamController<List<LocalAssessment>> localStream;
   late StreamController<List<SessionConsultant>> consultantsStream;
+  late StreamController<List<OfflineAssignment>> assignmentsStream;
 
   const consultora = AuthUser(
     id: 'u1',
@@ -158,6 +161,7 @@ void main() {
     participantsStream = StreamController<List<SessionParticipant>>.broadcast();
     localStream = StreamController<List<LocalAssessment>>.broadcast();
     consultantsStream = StreamController<List<SessionConsultant>>.broadcast();
+    assignmentsStream = StreamController<List<OfflineAssignment>>.broadcast();
 
     when(() => sessions.watchSession('sess-1'))
         .thenAnswer((_) => sessionStream.stream);
@@ -169,6 +173,10 @@ void main() {
         .thenAnswer((_) async => const Success(0));
     when(() => assessments.watchSessionAssessments('sess-1', any()))
         .thenAnswer((_) => localStream.stream);
+    when(() => participants.watchOfflineAssignments(any()))
+        .thenAnswer((_) => assignmentsStream.stream);
+    when(() => participants.dismissRefusedAssignment(any()))
+        .thenAnswer((_) async {});
   });
 
   tearDown(() {
@@ -176,6 +184,7 @@ void main() {
     participantsStream.close();
     localStream.close();
     consultantsStream.close();
+    assignmentsStream.close();
     connectivity.dispose();
   });
 
@@ -697,6 +706,26 @@ void main() {
       verify(() => participants.syncSession('sess-1')).called(2);
     });
 
+    test(
+        'reserva só no aparelho (sem internet): avisa que será confirmada e '
+        'não baixa o detalhe de novo', () async {
+      when(() => participants.assign('p1',
+              consultantId: 'c-eu', consultantName: 'Carla Souza'))
+          .thenAnswer((_) async => const Success(AssignOutcome.pendingOffline));
+      final vm = await ready(withParticipants: [participant('p1')]);
+
+      await vm.assign('p1');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        vm.message,
+        'Atribuído a você. Sem internet: será confirmado quando a conexão '
+        'voltar.',
+      );
+      expect(vm.assigningParticipantId, isNull);
+      verify(() => participants.syncSession('sess-1')).called(1);
+    });
+
     test('conflito mostra o motivo e baixa o detalhe para mostrar com quem está',
         () async {
       when(() => participants.assign('p1',
@@ -756,6 +785,48 @@ void main() {
       verify(() => participants.assign(any(),
           consultantId: any(named: 'consultantId'),
           consultantName: any(named: 'consultantName'))).called(1);
+    });
+  });
+
+  group('reservas recusadas', () {
+    test(
+        'só as recusadas desta sessão, do usuário logado, entram no aviso; '
+        'a assinatura pede o usuário certo e é cancelada no dispose',
+        () async {
+      final vm = await ready(withParticipants: [participant('p1')]);
+      verify(() => participants.watchOfflineAssignments('u1')).called(1);
+      expect(vm.refusedAssignments, isEmpty);
+
+      assignmentsStream.add([
+        offlineAssignment('p1',
+            status: OfflineAssignmentStatus.refused, refusalCode: 'TAKEN'),
+        offlineAssignment('p2'),
+        offlineAssignment('p3',
+            sessionId: 'outra', status: OfflineAssignmentStatus.refused),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(vm.refusedAssignments.map((a) => a.participantId), ['p1']);
+
+      vm.dispose();
+      expect(assignmentsStream.hasListener, isFalse);
+    });
+
+    test('"OK" apaga a reserva recusada pelo repositório', () async {
+      final vm = await ready(withParticipants: [participant('p1')]);
+
+      await vm.dismissRefusedAssignment('p1');
+
+      verify(() => participants.dismissRefusedAssignment('p1')).called(1);
+      vm.dispose();
+    });
+
+    test('sem usuário logado nem perfil de consultor, nada muda', () async {
+      final vm = await ready(user: null);
+
+      verifyNever(() => participants.watchOfflineAssignments(any()));
+      expect(vm.refusedAssignments, isEmpty);
+      vm.dispose();
     });
   });
 
