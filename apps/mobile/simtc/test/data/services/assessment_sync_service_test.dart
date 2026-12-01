@@ -1602,4 +1602,296 @@ void main() {
       expect((await reservation('tp-1'))!.status, OfflineAssignmentStatus.pending);
     });
   });
+
+  group('edição de avaliação concluída (01/12/2026)', () {
+    const editPath = '/practical-assessments/pa-1/edit';
+    late List<({String path, Map<String, dynamic> body})> editCalls;
+
+    Response<Map<String, dynamic>> editOk(String path, int revision) =>
+        Response<Map<String, dynamic>>(
+          requestOptions: RequestOptions(path: path),
+          statusCode: 201,
+          data: {
+            'assessmentId': 'pa-1',
+            'revision': revision,
+            'score': 80,
+            'participantStatus': 'APROVADO',
+          },
+        );
+
+    void editReplies(
+      Future<Response<Map<String, dynamic>>> Function(
+              String path, Map<String, dynamic> body)
+          handler,
+    ) {
+      when(() => api.post<Map<String, dynamic>>(any(), data: any(named: 'data')))
+          .thenAnswer((invocation) {
+        final path = invocation.positionalArguments.single as String;
+        final body = invocation.namedArguments[#data] as Map<String, dynamic>;
+        editCalls.add((path: path, body: body));
+        return handler(path, body);
+      });
+    }
+
+    void editAccepted({int revision = 3}) =>
+        editReplies((path, _) async => editOk(path, revision));
+
+    void editFails(ApiException error) =>
+        editReplies((path, body) async => throw error);
+
+    ApiException refusal(int status, String code) =>
+        ApiException(message: 'recusada', statusCode: status, code: code);
+
+    /// Uma avaliação já aceita (com id e revisão do servidor) reaberta e
+    /// confirmada de novo: o que o "Confirmar" da edição deixa no banco.
+    Future<LocalAssessment> confirmedEdit(
+      String participantId, {
+      String owner = 'user-1',
+      String? remoteId = 'pa-1',
+      int known = 2,
+    }) async {
+      final draft = await confirmed(participantId, owner: owner);
+      await (db.update(db.localAssessments)..where((t) => t.id.equals(draft.id)))
+          .write(LocalAssessmentsCompanion(
+        editedFromRevision: Value(known),
+        remoteAssessmentId: Value(remoteId),
+        syncedRevision: Value(known),
+      ));
+      return draft;
+    }
+
+    setUp(() => editCalls = []);
+
+    test('o /sync aceito guarda assessmentId e revision na linha', () async {
+      when(() => api.post<List<dynamic>>(any(), data: any(named: 'data')))
+          .thenAnswer((invocation) async {
+        final payload = payloadOf(invocation);
+        sent.add(payload);
+        return Response<List<dynamic>>(
+          requestOptions: RequestOptions(path: AssessmentSyncService.syncPath),
+          statusCode: 201,
+          data: [
+            for (final item in payload)
+              {
+                'trainingParticipantId': item['trainingParticipantId'],
+                'status': 'fulfilled',
+                'assessmentId': 'pa-77',
+                'revision': 1,
+              },
+          ],
+        );
+      });
+      final a = await confirmed('tp-1');
+
+      startService();
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.synced);
+      final saved = await row(a.id);
+      expect(saved.remoteAssessmentId, 'pa-77');
+      expect(saved.syncedRevision, 1);
+    });
+
+    test('resposta antiga do /sync, sem ids, é aceita e não guarda id', () async {
+      final a = await confirmed('tp-1');
+
+      startService();
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.synced);
+      expect((await row(a.id)).remoteAssessmentId, isNull);
+    });
+
+    test('uma edição vai para /practical-assessments/{id}/edit com knownRevision e as faltas',
+        () async {
+      editAccepted();
+      final a = await confirmedEdit('tp-1', known: 2);
+
+      startService();
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.synced);
+      expect(editCalls, hasLength(1));
+      expect(editCalls.single.path, editPath);
+      expect(editCalls.single.body, {'knownRevision': 2, 'items': <Object?>[]});
+      expect(sent, isEmpty, reason: 'a edição não passa pelo /sync');
+    });
+
+    test('edição aceita: linha synced, revisão nova, sessão marcada para baixar de novo',
+        () async {
+      editAccepted(revision: 3);
+      final a = await confirmedEdit('tp-1', known: 2);
+
+      startService();
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.synced);
+      final saved = await row(a.id);
+      expect(saved.syncedRevision, 3);
+      expect(saved.editedFromRevision, isNull);
+      expect(saved.lastError, isNull);
+      await until(() {
+        try {
+          verify(() => participants.syncSession('sess-1')).called(1);
+          return true;
+        } catch (_) {
+          return false;
+        }
+      });
+    });
+
+    test('a edição e uma avaliação normal saem na mesma rodada, cada uma no seu endpoint',
+        () async {
+      editAccepted();
+      final edit = await confirmedEdit('tp-1');
+      final normal = await confirmed('tp-2');
+
+      startService();
+
+      await until(() async =>
+          await statusOf(edit.id) == LocalSyncStatus.synced &&
+          await statusOf(normal.id) == LocalSyncStatus.synced);
+      expect(sent.single.map((p) => p['trainingParticipantId']), ['tp-2']);
+      expect(editCalls.single.path, editPath);
+    });
+
+    for (final (code, reason) in [
+      ('REVISION_CONFLICT', SendFailure.editRevisionConflict),
+      ('NOT_OWNER', SendFailure.editNotOwner),
+      ('SESSION_CLOSED', SendFailure.editSessionClosed),
+      ('IN_REASSESSMENT', SendFailure.editInReassessment),
+    ]) {
+      test('409 com code $code: linha em error com o motivo, e não é reenviada',
+          () async {
+        editFails(refusal(409, code));
+        final a = await confirmedEdit('tp-1');
+
+        final sync = startService();
+
+        await until(() async => await statusOf(a.id) == LocalSyncStatus.error);
+        expect((await row(a.id)).lastError, reason);
+        expect(SendFailure.refusals, contains(reason));
+        expect(editCalls, hasLength(1));
+
+        await sync.syncNow();
+        await sync.syncNow();
+
+        expect(editCalls, hasLength(1),
+            reason: 'recusa do servidor não é reenviada sozinha');
+        expect((await row(a.id)).editedFromRevision, 2);
+      });
+    }
+
+    test('404 NOT_FOUND vira editNotFound', () async {
+      editFails(refusal(404, 'NOT_FOUND'));
+      final a = await confirmedEdit('tp-1');
+
+      startService();
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.error);
+      expect((await row(a.id)).lastError, SendFailure.editNotFound);
+      expect(SendFailure.refusals, contains(SendFailure.editNotFound));
+    });
+
+    test('404 sem code (servidor ainda sem o endpoint) é erro de envio, e tenta de novo',
+        () async {
+      editFails(const ApiException(message: 'Cannot POST', statusCode: 404));
+      final a = await confirmedEdit('tp-1');
+
+      final sync = startService();
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.error);
+      expect((await row(a.id)).lastError, SendFailure.sendFailed);
+      await sync.syncNow();
+      expect(editCalls.length, greaterThanOrEqualTo(2));
+    });
+
+    test('sem rede ou timeout: a edição continua na fila, sem motivo de recusa',
+        () async {
+      editFails(semRede);
+      final a = await confirmedEdit('tp-1');
+
+      final sync = startService();
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.error);
+      expect((await row(a.id)).lastError, SendFailure.noConnection);
+      expect(SendFailure.refusals, isNot(contains(SendFailure.noConnection)));
+
+      editFails(const ApiException(
+          message: 'tempo', isNetworkError: true, isTimeout: true));
+      await sync.syncNow();
+      expect((await row(a.id)).lastError, SendFailure.timeout);
+      expect((await row(a.id)).editedFromRevision, 2);
+    });
+
+    test('depois de uma falha de rede, a edição sai quando a rede volta', () async {
+      editFails(semRede);
+      final a = await confirmedEdit('tp-1');
+      final sync = startService();
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.error);
+
+      editAccepted(revision: 3);
+      await sync.syncNow();
+
+      expect(await statusOf(a.id), LocalSyncStatus.synced);
+    });
+
+    test('edição de outro usuário (token) nunca sai com o token de quem está logado',
+        () async {
+      editAccepted();
+      final theirs = await confirmedEdit('tp-1', owner: 'user-2');
+
+      startService();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(editCalls, isEmpty);
+      expect(await statusOf(theirs.id), LocalSyncStatus.pendingSync);
+    });
+
+    test('trocar de usuário com a edição a caminho não manda a edição de quem saiu',
+        () async {
+      editFails(semRede);
+      final a = await confirmedEdit('tp-1');
+      final sync = startService();
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.error);
+      editAccepted();
+      editCalls.clear();
+
+      final sending = sync.syncNow();
+      user.value = 'user-2';
+      await sending;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(editCalls, isEmpty);
+      expect(await statusOf(a.id), LocalSyncStatus.error);
+    });
+
+    test('edição sem remoteAssessmentId não é enviada e fica com erro editNotFound',
+        () async {
+      editAccepted();
+      final a = await confirmedEdit('tp-1', remoteId: null);
+
+      startService();
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.error);
+      expect((await row(a.id)).lastError, SendFailure.editNotFound);
+      expect(editCalls, isEmpty, reason: 'nunca monta uma URL sem o id');
+    });
+
+    test('sem o catálogo no aparelho, a edição com marcações espera: nunca vai vazia',
+        () async {
+      editAccepted();
+      final a = await confirmedEdit('tp-1');
+      await assessments.mark(
+        localAssessmentId: a.id,
+        infractionId: 'inf-1',
+        infractionNoteId: 'note-m',
+      );
+
+      final sync = startService();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      expect(editCalls, isEmpty,
+          reason: 'sem catálogo as faltas sairiam todas apagadas');
+      expect(await statusOf(a.id), LocalSyncStatus.pendingSync);
+      expect(sync.isWaitingForCatalog, isTrue);
+    });
+  });
+
 }

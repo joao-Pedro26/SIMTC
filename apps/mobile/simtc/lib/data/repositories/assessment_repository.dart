@@ -433,13 +433,38 @@ class AssessmentRepository {
   /// `pending` ou `refused` do mesmo dono não vai no `POST /sync` (voltaria
   /// `NOT_ASSIGNED` e se perderia antes de a reserva ser tentada).
   Future<List<LocalAssessment>> loadQueue(String ownerUserId) async {
-    final queue = await _queueOf(ownerUserId).get();
+    // As edições de avaliação concluída não vão no `/sync`: têm endpoint
+    // próprio ([loadEditQueue]).
+    final queue = await (_queueOf(ownerUserId)
+          ..where((t) => t.editedFromRevision.isNull()))
+        .get();
     if (queue.isEmpty) return queue;
     final held = await _reservedParticipantIds(ownerUserId);
     if (held.isEmpty) return queue;
     return [
       for (final assessment in queue)
         if (!held.contains(assessment.trainingParticipantId)) assessment,
+    ];
+  }
+
+  /// As edições de avaliação concluída de [ownerUserId] que ainda não foram
+  /// aceitas (`pendingSync`/`error`), na ordem em que foram confirmadas.
+  /// Em [skipReasons] ficam os motivos de recusa do servidor: a linha em erro
+  /// com um deles não volta sozinha para o envio (reenviar não muda a
+  /// resposta); só some da fila pelo "Descartar".
+  Future<List<LocalAssessment>> loadEditQueue(
+    String ownerUserId, {
+    Set<String> skipReasons = const {},
+  }) async {
+    final edits = await (_queueOf(ownerUserId)
+          ..where((t) => t.editedFromRevision.isNotNull()))
+        .get();
+    if (skipReasons.isEmpty) return edits;
+    return [
+      for (final edit in edits)
+        if (!(edit.syncStatus == LocalSyncStatus.error &&
+            skipReasons.contains(edit.lastError)))
+          edit,
     ];
   }
 
@@ -456,7 +481,10 @@ class AssessmentRepository {
       status: OfflineAssignmentStatus.refused,
     );
     if (refused.isEmpty) return const [];
-    final queue = await _queueOf(ownerUserId).get();
+    // Uma edição não tem reserva: a recusa é de uma reavaliação à parte.
+    final queue = await (_queueOf(ownerUserId)
+          ..where((t) => t.editedFromRevision.isNull()))
+        .get();
     return [
       for (final assessment in queue)
         if (refused.contains(assessment.trainingParticipantId) &&
@@ -596,37 +624,63 @@ class AssessmentRepository {
   Future<List<Map<String, dynamic>>> syncPayload(
     List<LocalAssessment> assessments,
   ) async {
-    final notes = await _db.select(_db.infractionNotes).get();
-    final infractionOfNote = {for (final note in notes) note.id: note.infractionId};
+    final infractionOfNote = await _infractionOfNote();
 
     final payload = <Map<String, dynamic>>[];
     for (final assessment in assessments) {
-      final items = await loadItems(assessment.id);
       final endTime = assessment.endTime;
       payload.add({
         'trainingParticipantId': assessment.trainingParticipantId,
         'date': _calendarDate(assessment.date),
         'startTime': assessment.startTime.toUtc().toIso8601String(),
         if (endTime != null) 'endTime': endTime.toUtc().toIso8601String(),
-        'items': [
-          for (final item in items)
-            if (infractionOfNote[item.infractionNoteId] == item.infractionId)
-              {
-                'infractionNoteId': item.infractionNoteId,
-                if (item.observation != null) 'observation': item.observation,
-              },
-        ],
+        'items': await _itemsPayload(assessment.id, infractionOfNote),
       });
     }
     return payload;
   }
 
+  /// Corpo do `POST /practical-assessments/{id}/edit` para [assessment]: a
+  /// revisão que o aparelho viu quando a edição começou e as faltas de agora,
+  /// que SUBSTITUEM as do servidor (mesma montagem de [syncPayload]).
+  Future<Map<String, dynamic>> editPayload(LocalAssessment assessment) async {
+    final infractionOfNote = await _infractionOfNote();
+    return {
+      'knownRevision': assessment.editedFromRevision,
+      'items': await _itemsPayload(assessment.id, infractionOfNote),
+    };
+  }
+
+  Future<Map<String, String>> _infractionOfNote() async {
+    final notes = await _db.select(_db.infractionNotes).get();
+    return {for (final note in notes) note.id: note.infractionId};
+  }
+
+  Future<List<Map<String, dynamic>>> _itemsPayload(
+    String localAssessmentId,
+    Map<String, String> infractionOfNote,
+  ) async {
+    final items = await loadItems(localAssessmentId);
+    return [
+      for (final item in items)
+        if (infractionOfNote[item.infractionNoteId] == item.infractionId)
+          {
+            'infractionNoteId': item.infractionNoteId,
+            if (item.observation != null) 'observation': item.observation,
+          },
+    ];
+  }
+
   /// Grava o resultado de um envio numa transação só, para a fila mudar de
   /// uma vez: `null` em [results] é "aceita pelo backend" (sai da fila); um
   /// texto é o motivo da falha, que a aba Sincronizar mostra.
+  ///
+  /// [accepted] (por id local) traz o id e a revisão que o servidor devolveu
+  /// para cada avaliação aceita: ficam gravados para a edição posterior.
   Future<void> saveSendResults(
     Map<String, String?> results, {
     required DateTime at,
+    Map<String, ({String assessmentId, int revision})> accepted = const {},
   }) {
     return _db.transaction(() async {
       for (final MapEntry(key: id, value: failure) in results.entries) {
@@ -634,6 +688,7 @@ class AssessmentRepository {
               ..where((t) => t.id.equals(id)))
             .getSingleOrNull();
         if (row == null) continue;
+        final remote = failure == null ? accepted[id] : null;
         await (_db.update(_db.localAssessments)
               ..where((t) => t.id.equals(id)))
             .write(
@@ -645,10 +700,41 @@ class AssessmentRepository {
             lastAttemptAt: Value(at),
             attemptCount: Value(row.attemptCount + 1),
             updatedAt: Value(at),
+            remoteAssessmentId: remote == null
+                ? const Value.absent()
+                : Value(remote.assessmentId),
+            syncedRevision:
+                remote == null ? const Value.absent() : Value(remote.revision),
           ),
         );
       }
     });
+  }
+
+  /// O servidor aceitou a edição de [localAssessmentId]: a linha volta a
+  /// `synced` com a revisão nova, e deixa de ser uma edição.
+  Future<void> saveEditResult(
+    String localAssessmentId, {
+    required int newRevision,
+    required DateTime at,
+  }) async {
+    final row = await (_db.select(_db.localAssessments)
+          ..where((t) => t.id.equals(localAssessmentId)))
+        .getSingleOrNull();
+    if (row == null) return;
+    await (_db.update(_db.localAssessments)
+          ..where((t) => t.id.equals(localAssessmentId)))
+        .write(
+      LocalAssessmentsCompanion(
+        syncStatus: const Value(LocalSyncStatus.synced),
+        syncedRevision: Value(newRevision),
+        editedFromRevision: const Value(null),
+        lastError: const Value(null),
+        lastAttemptAt: Value(at),
+        attemptCount: Value(row.attemptCount + 1),
+        updatedAt: Value(at),
+      ),
+    );
   }
 
   /// "Descartar avaliação" (decisão de 01/10/2026): apaga o rascunho e as

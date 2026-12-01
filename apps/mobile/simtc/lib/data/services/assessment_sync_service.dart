@@ -41,9 +41,38 @@ abstract final class SendFailure {
   static const String assignmentRefused =
       'outro consultor ficou com o participante';
 
+  /// As recusas da edição de uma avaliação concluída (01/12/2026), pelo
+  /// `code` que o servidor manda no corpo. Nenhuma se resolve reenviando.
+  static const String editNotOwner = 'você não é mais o avaliador desta avaliação';
+  static const String editSessionClosed = 'o treinamento já foi concluído';
+  static const String editInReassessment = 'o participante está em reavaliação';
+  static const String editRevisionConflict = 'a avaliação mudou no servidor';
+  static const String editNotFound = 'a avaliação não existe mais';
+
+  static const Map<String, String> editReasonByCode = {
+    'NOT_OWNER': editNotOwner,
+    'SESSION_CLOSED': editSessionClosed,
+    'IN_REASSESSMENT': editInReassessment,
+    'REVISION_CONFLICT': editRevisionConflict,
+    'NOT_FOUND': editNotFound,
+  };
+
+  static const Set<String> editRefusals = {
+    editNotOwner,
+    editSessionClosed,
+    editInReassessment,
+    editRevisionConflict,
+    editNotFound,
+  };
+
   /// As recusas do servidor: tentar de novo sozinho não resolve, e a aba
   /// Sincronizar oferece o "Descartar".
-  static const Set<String> refusals = {refused, notAssigned, assignmentRefused};
+  static const Set<String> refusals = {
+    refused,
+    notAssigned,
+    assignmentRefused,
+    ...editRefusals,
+  };
 }
 
 /// Envia ao backend a fila de avaliações confirmadas (Fase 5A).
@@ -122,6 +151,7 @@ class AssessmentSyncService extends ChangeNotifier {
 
   static const String syncPath = '/practical-assessments/sync';
   static const String assignOfflinePath = '/practical-assessments/assign-offline';
+  static const String editPathPrefix = '/practical-assessments';
 
   /// Reservas por `POST assign-offline`: o servidor aceita até 200, e o
   /// timeout do cliente (20 s) não comporta um lote desses em rede ruim.
@@ -426,7 +456,11 @@ class AssessmentSyncService extends ChangeNotifier {
     final unsent = assignments == _AssignmentsRound.unsent;
 
     final batch = await _assessments.loadQueue(userId);
-    if (batch.isEmpty) {
+    final edits = await _assessments.loadEditQueue(
+      userId,
+      skipReasons: SendFailure.editRefusals,
+    );
+    if (batch.isEmpty && edits.isEmpty) {
       // Reserva que não saiu mantém a espera crescente: zerá-la aqui faria o
       // servidor sem o endpoint receber um POST a cada 30 s para sempre.
       if (unsent) {
@@ -437,7 +471,9 @@ class AssessmentSyncService extends ChangeNotifier {
       _setWaitingForCatalog(false);
       return;
     }
-    if (await _assessments.waitsForCatalog(batch)) {
+    // As edições também esperam o catálogo: sem ele as faltas sairiam todas
+    // apagadas, e a edição SUBSTITUI as do servidor.
+    if (await _assessments.waitsForCatalog([...batch, ...edits])) {
       // Ver `AssessmentRepository.waitsForCatalog`: a fila espera, sem erro.
       // Ela sai assim que o catálogo voltar (ver [isWaitingForCatalog]); a
       // espera crescente fica como rede de segurança.
@@ -447,22 +483,42 @@ class AssessmentSyncService extends ChangeNotifier {
     }
     _setWaitingForCatalog(false);
 
-    _sendingIds = {for (final a in batch) a.id};
+    _sendingIds = {for (final a in [...batch, ...edits]) a.id};
     notifyListeners();
 
+    // Nulo: a rodada acaba aqui (401 ou troca de usuário).
+    final syncFailed = batch.isEmpty ? false : await _sendSync(userId, batch);
+    if (syncFailed == null) return;
+    final editsFailed = edits.isEmpty ? false : await _sendEdits(userId, edits);
+    if (editsFailed == null) return;
+
+    // Uma tentativa só por rodada, falhem as reservas, o sync, as edições ou
+    // todos.
+    if (unsent || syncFailed || editsFailed) {
+      _scheduleRetry();
+    } else {
+      _failures = 0;
+    }
+  }
+
+  /// O `POST /practical-assessments/sync` com [batch]. Devolve se algum item
+  /// falhou, ou nulo se a rodada deve acabar (401, ou troca de usuário).
+  Future<bool?> _sendSync(String userId, List<LocalAssessment> batch) async {
     final results = <String, String?>{};
+    final accepted = <String, ({String assessmentId, int revision})>{};
     try {
       final payload = await _assessments.syncPayload(batch);
       // Quem saiu (e quem entrou) no meio da montagem do lote: o POST levaria
       // o token de quem está logado agora, com a fila de quem saiu — e o
       // servidor recusaria tudo como "não está mais com você".
-      if (_userId != userId) return;
+      if (_userId != userId) return null;
       final response = await _api.post<List<dynamic>>(syncPath, data: payload);
       final outcome = _outcomeByParticipant(response.data);
       for (final assessment in batch) {
-        final id = assessment.trainingParticipantId;
-        results[assessment.id] =
-            outcome.containsKey(id) ? outcome[id] : SendFailure.sendFailed;
+        final item = outcome[assessment.trainingParticipantId];
+        results[assessment.id] = item == null ? SendFailure.sendFailed : item.failure;
+        final remote = item?.remote;
+        if (remote != null) accepted[assessment.id] = remote;
       }
     } on ApiException catch (error) {
       // 401: nada falhou por culpa da avaliação, e a fila não ganha erro. Se
@@ -471,7 +527,7 @@ class AssessmentSyncService extends ChangeNotifier {
       // renovação passou e o servidor recusou de novo), tenta mais tarde.
       if (error.statusCode == 401) {
         if (_userId == userId) _scheduleRetry();
-        return;
+        return null;
       }
       final reason = _reasonFor(error);
       for (final assessment in batch) {
@@ -479,23 +535,82 @@ class AssessmentSyncService extends ChangeNotifier {
       }
     }
 
-    await _assessments.saveSendResults(results, at: _now());
-
-    // Uma tentativa só por rodada, falhem as reservas, o sync ou os dois.
-    if (unsent || results.values.any((failure) => failure != null)) {
-      _scheduleRetry();
-    } else {
-      _failures = 0;
-    }
+    await _assessments.saveSendResults(results, at: _now(), accepted: accepted);
 
     // O backend recalcula o score e muda o status do participante: as
     // sessões aceitas entram no conjunto de quem precisa ser baixado de novo,
     // para a linha virar Aprovado/Reavaliar (chip "Enviada" até lá).
-    final accepted = {
+    _markSessionsToRefresh({
       for (final a in batch)
         if (results[a.id] == null) a.sessionId,
-    };
-    _markSessionsToRefresh(accepted);
+    });
+    return results.values.any((failure) => failure != null);
+  }
+
+  /// Envia as edições de avaliação concluída, uma por vez, na ordem em que
+  /// foram confirmadas, cada uma em `POST /practical-assessments/{id}/edit`.
+  /// Devolve se alguma falhou de um jeito que vale tentar de novo (rede,
+  /// servidor); recusa do servidor não conta. Nulo: a rodada acaba (401 ou
+  /// troca de usuário). Uma edição sem o id do servidor nunca monta URL: fica
+  /// com [SendFailure.editNotFound].
+  Future<bool?> _sendEdits(String userId, List<LocalAssessment> edits) async {
+    var retryable = false;
+    final sessions = <String>{};
+    try {
+      for (final edit in edits) {
+        if (_userId != userId) return null;
+        final remoteId = edit.remoteAssessmentId;
+        if (remoteId == null) {
+          await _assessments.saveSendResults(
+            {edit.id: SendFailure.editNotFound},
+            at: _now(),
+          );
+          continue;
+        }
+
+        String failure;
+        try {
+          final payload = await _assessments.editPayload(edit);
+          // Ver [_sendSync]: o POST levaria o token de quem está logado agora.
+          if (_userId != userId) return null;
+          final response = await _api.post<Map<String, dynamic>>(
+            '$editPathPrefix/$remoteId/edit',
+            data: payload,
+          );
+          final known = payload['knownRevision'] as int;
+          final revision =
+              (response.data?['revision'] as num?)?.toInt() ?? known + 1;
+          await _assessments.saveEditResult(
+            edit.id,
+            newRevision: revision,
+            at: _now(),
+          );
+          sessions.add(edit.sessionId);
+          continue;
+        } on ApiException catch (error) {
+          if (error.statusCode == 401) {
+            if (_userId == userId) _scheduleRetry();
+            return null;
+          }
+          failure = _editReasonFor(error);
+        }
+
+        if (!SendFailure.editRefusals.contains(failure)) retryable = true;
+        await _assessments.saveSendResults({edit.id: failure}, at: _now());
+      }
+    } finally {
+      _markSessionsToRefresh(sessions);
+    }
+    return retryable;
+  }
+
+  static String _editReasonFor(ApiException error) {
+    final status = error.statusCode;
+    if (status == 404 || status == 409) {
+      final reason = SendFailure.editReasonByCode[error.code];
+      if (reason != null) return reason;
+    }
+    return _reasonFor(error);
   }
 
   /// Põe as sessões na lista de quem precisa ser baixado de novo e começa o
@@ -711,19 +826,29 @@ class AssessmentSyncService extends ChangeNotifier {
   /// backend: `[{ trainingParticipantId, status: 'fulfilled' | 'rejected',
   /// error, code }]`. A mensagem crua da recusa vai só para o log; o `code`,
   /// quando o app o conhece, vira um motivo próprio.
-  static Map<String, String?> _outcomeByParticipant(Object? body) {
+  static Map<String, _SyncOutcome> _outcomeByParticipant(Object? body) {
     if (body is! List) return const {};
-    final outcome = <String, String?>{};
+    final outcome = <String, _SyncOutcome>{};
     for (final item in body.whereType<Map<dynamic, dynamic>>()) {
       final id = item['trainingParticipantId'];
       if (id is! String) continue;
       if (item['status'] == 'fulfilled') {
-        outcome[id] = null;
+        // `assessmentId` e `revision` vêm de servidor atualizado (01/12/2026);
+        // um mais antigo não os manda, e a linha fica sem eles.
+        final assessmentId = item['assessmentId'];
+        final revision = item['revision'];
+        outcome[id] = _SyncOutcome.accepted(
+          assessmentId is String && revision is num
+              ? (assessmentId: assessmentId, revision: revision.toInt())
+              : null,
+        );
       } else {
         appLog('Avaliação de $id recusada: ${item['error']}');
-        outcome[id] = item['code'] == SendFailure.notAssignedCode
-            ? SendFailure.notAssigned
-            : SendFailure.refused;
+        outcome[id] = _SyncOutcome.failed(
+          item['code'] == SendFailure.notAssignedCode
+              ? SendFailure.notAssigned
+              : SendFailure.refused,
+        );
       }
     }
     return outcome;
@@ -795,4 +920,14 @@ class _AssignmentOutcome {
   final bool fulfilled;
   final String code;
   final String message;
+}
+
+/// O resultado de uma avaliação na resposta do `sync`: aceita (com o id e a
+/// revisão do servidor, se ele os mandou) ou o motivo da recusa.
+class _SyncOutcome {
+  const _SyncOutcome.accepted(this.remote) : failure = null;
+  const _SyncOutcome.failed(this.failure) : remote = null;
+
+  final String? failure;
+  final ({String assessmentId, int revision})? remote;
 }

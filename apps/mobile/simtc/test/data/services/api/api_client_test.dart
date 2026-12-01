@@ -492,4 +492,30 @@ void main() {
     expect(routed.refreshCount, 2);
     expect(sessionExpiredCalls, 0);
   });
+
+  test('o code do corpo de uma recusa chega na ApiException', () async {
+    final client = buildClient([
+      const _Reply(409, {
+        'statusCode': 409,
+        'message': 'A avaliação mudou',
+        'code': 'REVISION_CONFLICT',
+      }),
+    ]);
+
+    await expectLater(
+      client.post<Map<String, dynamic>>('/practical-assessments/pa-1/edit'),
+      throwsA(isA<ApiException>()
+          .having((e) => e.statusCode, 'statusCode', 409)
+          .having((e) => e.code, 'code', 'REVISION_CONFLICT')),
+    );
+  });
+
+  test('sem code no corpo, o code é nulo', () async {
+    final client = buildClient([const _Reply(409, {'message': 'Conflito'})]);
+
+    await expectLater(
+      client.post<Map<String, dynamic>>('/x'),
+      throwsA(isA<ApiException>().having((e) => e.code, 'code', isNull)),
+    );
+  });
 }

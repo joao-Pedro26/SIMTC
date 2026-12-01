@@ -10,6 +10,7 @@ class ApiException implements Exception {
     this.statusCode,
     this.isNetworkError = false,
     this.isTimeout = false,
+    this.code,
   });
 
   final String message;
@@ -19,6 +20,10 @@ class ApiException implements Exception {
   /// A resposta não chegou a tempo. Também é [isNetworkError]; a aba
   /// Sincronizar mostra o motivo à parte ("tempo esgotado").
   final bool isTimeout;
+
+  /// O `code` que o backend manda no corpo de algumas recusas (ex.: a edição de
+  /// uma avaliação concluída, `REVISION_CONFLICT`). Nulo quando não há.
+  final String? code;
 
   static const String _networkMessage =
       'Sem conexão com o servidor. Verifique a internet e tente de novo.';
@@ -55,7 +60,14 @@ class ApiException implements Exception {
     return ApiException(
       statusCode: response?.statusCode,
       message: _messageFrom(response?.data) ?? _unexpectedMessage,
+      code: _codeFrom(response?.data),
     );
+  }
+
+  static String? _codeFrom(Object? data) {
+    if (data is! Map) return null;
+    final code = data['code'];
+    return code is String && code.isNotEmpty ? code : null;
   }
 
   static String? _messageFrom(Object? data) {

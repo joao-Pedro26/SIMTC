@@ -1426,4 +1426,175 @@ void main() {
       });
     });
   });
+
+  group('edição de avaliação concluída (01/12/2026)', () {
+    /// Uma avaliação já aceita pelo servidor e reaberta para correção.
+    Future<LocalAssessment> editRow(
+      String participantId, {
+      String owner = 'user-1',
+      int known = 2,
+      String? remoteId = 'pa-1',
+      DateTime? endTime,
+    }) async {
+      final a = await insertDraft(participantId, owner: owner);
+      await repository.confirm(a.id, participantName: 'P', score: 90);
+      await write(
+        a.id,
+        LocalAssessmentsCompanion(
+          editedFromRevision: Value(known),
+          remoteAssessmentId: Value(remoteId),
+          syncedRevision: Value(known),
+          endTime: Value(endTime ?? DateTime(2026, 9, 29, 8)),
+        ),
+      );
+      return row(a.id);
+    }
+
+    test('loadQueue não traz linhas de edição e loadEditQueue só traz elas',
+        () async {
+      final normal = await insertDraft('tp-1');
+      await repository.confirm(normal.id, participantName: 'P', score: 90);
+      final edit = await editRow('tp-2');
+
+      final queue = await repository.loadQueue('user-1');
+      final edits = await repository.loadEditQueue('user-1');
+      final watched = await repository.watchQueue('user-1').first;
+
+      expect(queue.map((a) => a.id), [normal.id]);
+      expect(edits.map((a) => a.id), [edit.id]);
+      expect(watched.map((a) => a.id), unorderedEquals([normal.id, edit.id]),
+          reason: 'a aba Sincronizar mostra as duas');
+    });
+
+    test('loadEditQueue é só do dono, na ordem de confirmação, sem as aceitas',
+        () async {
+      final second = await editRow('tp-1', endTime: DateTime(2026, 9, 29, 9));
+      final first = await editRow('tp-2', endTime: DateTime(2026, 9, 29, 8));
+      final done = await editRow('tp-3');
+      await editRow('tp-4', owner: 'user-2');
+      await repository.saveEditResult(done.id,
+          newRevision: 3, at: DateTime(2026, 9, 29, 10));
+
+      final edits = await repository.loadEditQueue('user-1');
+
+      expect(edits.map((a) => a.id), [first.id, second.id]);
+    });
+
+    test('loadEditQueue deixa de fora o que está em erro com um dos motivos de skipReasons',
+        () async {
+      final refused = await editRow('tp-1');
+      final network = await editRow('tp-2');
+      await repository.saveSendResults(
+        {refused.id: 'a avaliação mudou no servidor', network.id: 'sem conexão'},
+        at: DateTime(2026, 9, 29, 9),
+      );
+
+      final all = await repository.loadEditQueue('user-1');
+      final retryable = await repository.loadEditQueue(
+        'user-1',
+        skipReasons: {'a avaliação mudou no servidor'},
+      );
+
+      expect(all.map((a) => a.id), unorderedEquals([refused.id, network.id]));
+      expect(retryable.map((a) => a.id), [network.id]);
+    });
+
+    test('loadRefusedUnmarked não pega linhas de edição', () async {
+      final edit = await editRow('tp-1');
+      await db.into(db.offlineAssignments).insert(
+            OfflineAssignmentsCompanion.insert(
+              participantId: 'tp-1',
+              sessionId: 'sess-1',
+              ownerUserId: 'user-1',
+              consultantId: 'c-1',
+              consultantName: 'Carla',
+              participantName: 'P',
+              status: OfflineAssignmentStatus.refused,
+              createdAt: DateTime(2026, 9, 29, 8),
+            ),
+          );
+
+      final found = await repository.loadRefusedUnmarked('user-1', reason: 'motivo');
+
+      expect(found.map((a) => a.id), isNot(contains(edit.id)));
+    });
+
+    test('saveSendResults com accepted grava remoteAssessmentId e syncedRevision',
+        () async {
+      final a = await insertDraft('tp-1');
+      await repository.confirm(a.id, participantName: 'P', score: 90);
+
+      await repository.saveSendResults(
+        {a.id: null},
+        at: DateTime(2026, 9, 29, 9),
+        accepted: {a.id: (assessmentId: 'pa-9', revision: 4)},
+      );
+
+      final saved = await row(a.id);
+      expect(saved.syncStatus, LocalSyncStatus.synced);
+      expect(saved.remoteAssessmentId, 'pa-9');
+      expect(saved.syncedRevision, 4);
+    });
+
+    test('saveSendResults sem accepted, ou com falha, não mexe nos ids',
+        () async {
+      final ok = await insertDraft('tp-1');
+      final failed = await insertDraft('tp-2');
+      for (final a in [ok, failed]) {
+        await repository.confirm(a.id, participantName: 'P', score: 90);
+      }
+
+      await repository.saveSendResults(
+        {ok.id: null, failed.id: 'sem conexão'},
+        at: DateTime(2026, 9, 29, 9),
+        accepted: {failed.id: (assessmentId: 'pa-x', revision: 1)},
+      );
+
+      expect((await row(ok.id)).remoteAssessmentId, isNull);
+      expect((await row(failed.id)).remoteAssessmentId, isNull,
+          reason: 'só quem foi aceito guarda o id');
+    });
+
+    test('saveEditResult volta a linha para synced e limpa editedFromRevision',
+        () async {
+      final a = await editRow('tp-1');
+      await repository.saveSendResults({a.id: 'sem conexão'},
+          at: DateTime(2026, 9, 29, 9));
+      final at = DateTime(2026, 9, 29, 9, 30);
+
+      await repository.saveEditResult(a.id, newRevision: 3, at: at);
+
+      final saved = await row(a.id);
+      expect(saved.syncStatus, LocalSyncStatus.synced);
+      expect(saved.syncedRevision, 3);
+      expect(saved.editedFromRevision, isNull);
+      expect(saved.lastError, isNull);
+      expect(saved.lastAttemptAt, at);
+      expect(saved.remoteAssessmentId, 'pa-1');
+    });
+
+    test('editPayload leva a revisão conhecida e as faltas do catálogo', () async {
+      await db.into(db.assessmentCategories).insert(
+          AssessmentCategoriesCompanion.insert(id: 'cat-1', code: 'A', name: 'Antes', order: 1));
+      await db.into(db.infractions).insert(InfractionsCompanion.insert(
+          id: 'inf-1', categoryId: 'cat-1', description: 'Cinto', order: 1));
+      await db.into(db.infractionNotes).insert(InfractionNotesCompanion.insert(
+          id: 'note-m', infractionId: 'inf-1', noteType: 'M', deduction: 3));
+      final a = await editRow('tp-1', known: 5);
+      await repository.mark(
+          localAssessmentId: a.id, infractionId: 'inf-1', infractionNoteId: 'note-m');
+      await repository.setObservation(
+          localAssessmentId: a.id, infractionId: 'inf-1', observation: 'Parou');
+
+      final payload = await repository.editPayload(await row(a.id));
+
+      expect(payload, {
+        'knownRevision': 5,
+        'items': [
+          {'infractionNoteId': 'note-m', 'observation': 'Parou'},
+        ],
+      });
+    });
+  });
+
 }
