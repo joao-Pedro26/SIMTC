@@ -1599,6 +1599,19 @@ void main() {
           greaterThan(tester.getBottomLeft(find.text('Excesso de velocidade')).dy));
     });
 
+    testWidgets('girar mantém a descrição aberta', (tester) async {
+      await pumpTablet(tester, _landscape);
+      await tester.tap(find.text('PM'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('comment-inf-1')));
+      await tester.pumpAndSettle();
+
+      tester.view.physicalSize = _portrait;
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<Text>(find.text(pmComment)).maxLines, isNull);
+    });
+
     testWidgets(
         'participante que saiu das mãos do consultor: o aviso vai para o topo '
         'da lista e o "Finalizar" do cabeçalho fica desabilitado', (tester) async {
@@ -1728,6 +1741,10 @@ void main() {
         return draft.id;
       }
 
+      const closed = 'Observação: Texto antigo';
+      final box = find.byKey(const ValueKey('observation-inf-1'));
+      final edit = find.byTooltip('Editar observação');
+
       Future<String?> savedObservation() async =>
           (await db.select(db.localAssessmentItems).getSingleOrNull())?.observation;
 
@@ -1773,17 +1790,18 @@ void main() {
 
         expect(find.text('Observação — item 1'), findsNothing);
         expect(await savedObservation(), 'Não sinalizou a conversão');
-        expect(find.text('Observação do instrutor'), findsOneWidget);
-        expect(find.text('Não sinalizou a conversão'), findsOneWidget);
+        expect(find.text('Observação: Não sinalizou a conversão'), findsOneWidget);
+        expect(find.text('Observação do instrutor'), findsNothing,
+            reason: 'a observação nova vem recolhida');
         expect(find.text('Adicionar observação'), findsNothing);
       });
 
-      testWidgets('tocar na observação abre a edição com o texto; "Remover" apaga',
+      testWidgets('o ícone abre a edição com o texto; "Remover" apaga',
           (tester) async {
         await pumpObs(tester, marked: 'note-pm', observation: 'Texto antigo');
 
-        await tester.tap(find.text('Texto antigo'));
-        await tester.pumpAndSettle();
+        await tapAndSettle(tester, box);
+        await tapAndSettle(tester, edit);
         expect(find.text('Observação — item 1'), findsOneWidget);
         expect(
           tester.widget<TextField>(find.byKey(const Key('observation-field'))).controller!.text,
@@ -1801,8 +1819,8 @@ void main() {
       testWidgets('o fechar do bottom sheet não grava', (tester) async {
         await pumpObs(tester, marked: 'note-pm', observation: 'Texto antigo');
 
-        await tester.tap(find.text('Texto antigo'));
-        await tester.pumpAndSettle();
+        await tapAndSettle(tester, box);
+        await tapAndSettle(tester, edit);
         await typeObservation(tester, 'Outro texto');
         await tester.tap(find.byTooltip('Fechar'));
         await tester.pumpAndSettle();
@@ -1820,21 +1838,84 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(await savedObservation(), 'Texto antigo');
-        expect(find.text('Texto antigo'), findsOneWidget);
+        expect(find.text(closed), findsOneWidget);
       });
 
-      testWidgets('avaliação confirmada: a observação aparece, sem ação de toque',
-          (tester) async {
+      testWidgets('confirmada: abre e fecha, sem ícone de editar', (tester) async {
         await pumpObs(tester,
             marked: 'note-pm', observation: 'Texto antigo', confirmed: true);
-
-        expect(find.text('Observação do instrutor'), findsOneWidget);
-        expect(find.text('Texto antigo'), findsOneWidget);
+        expect(find.text(closed), findsOneWidget);
         expect(find.text('Adicionar observação'), findsNothing);
 
-        await tester.tap(find.text('Texto antigo'));
-        await tester.pumpAndSettle();
+        await tapAndSettle(tester, box);
+        expect(find.text('Texto antigo'), findsOneWidget);
+        expect(edit, findsNothing);
         expect(find.text('Observação — item 1'), findsNothing);
+      });
+
+      testWidgets('a observação começa recolhida, abre e fecha no toque',
+          (tester) async {
+        await pumpObs(tester, marked: 'note-pm', observation: 'Texto antigo');
+        expect(find.text(closed), findsOneWidget);
+        expect(edit, findsNothing);
+        expect(tester.getSemantics(box),
+            isSemantics(isButton: true, hasExpandedState: true, isExpanded: false));
+
+        await tapAndSettle(tester, box);
+        expect(find.text('Observação do instrutor'), findsOneWidget);
+        expect(find.text('Texto antigo'), findsOneWidget);
+        expect(edit, findsOneWidget);
+        expect(find.text('Observação — item 1'), findsNothing);
+        expect(tester.widget<Text>(find.text(pmComment)).maxLines, 1,
+            reason: 'a descrição abre separada');
+
+        await tapAndSettle(tester, find.text('Observação do instrutor'));
+        expect(find.text(closed), findsOneWidget);
+      });
+
+      testWidgets('editar mantém aberta; remover e escrever outra vem recolhida',
+          (tester) async {
+        await pumpObs(tester, marked: 'note-pm', observation: 'Texto antigo');
+        await tapAndSettle(tester, box);
+
+        await tapAndSettle(tester, edit);
+        await typeObservation(tester, 'Novo');
+        await tapAndSettle(tester, find.text('Salvar'));
+        expect(find.text('Observação do instrutor'), findsOneWidget);
+
+        await tapAndSettle(tester, edit);
+        await tapAndSettle(tester, find.text('Remover'));
+        await tapAndSettle(tester, find.text('Adicionar observação'));
+        await typeObservation(tester, 'Outra');
+        await tapAndSettle(tester, find.text('Salvar'));
+        expect(find.text('Observação: Outra'), findsOneWidget);
+      });
+
+      testWidgets('"Cancelar" ao desmarcar não recolhe o que estava aberto',
+          (tester) async {
+        await pumpObs(tester, marked: 'note-pm', observation: 'Texto antigo');
+        await tapAndSettle(tester, box);
+
+        await tapAndSettle(tester, find.text('PM'));
+        await tapAndSettle(tester, find.text('Cancelar'));
+
+        expect(find.text('Observação do instrutor'), findsOneWidget);
+      });
+
+      testWidgets('fonte 2x em tela estreita não estoura a caixa aberta',
+          (tester) async {
+        await pumpObs(tester, marked: 'note-pm', observation: 'Texto antigo');
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(box);
+        await tapAndSettle(tester, box);
+
+        expect(tester.takeException(), isNull);
       });
 
       testWidgets('avaliação confirmada: a descrição ainda abre', (tester) async {

@@ -107,7 +107,21 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   /// recolhido ao abrir ou fechar uma categoria e ao sair da tela.
   final Set<String> _openComments = {};
 
-  void _collapseAll() => _openComments.clear();
+  /// O mesmo para a observação do instrutor.
+  final Set<String> _openObservations = {};
+
+  void _collapseAll() {
+    _openComments.clear();
+    _openObservations.clear();
+  }
+
+  void _toggleObservation(String infractionId) {
+    setState(() {
+      if (!_openObservations.remove(infractionId)) {
+        _openObservations.add(infractionId);
+      }
+    });
+  }
 
   void _toggleComment(String infractionId) {
     setState(() {
@@ -1099,9 +1113,9 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
     );
   }
 
-  /// A observação do instrutor abaixo do comentário do catálogo: o texto (que
-  /// abre a edição, a não ser que a avaliação esteja confirmada ou liberada)
-  /// ou, na falta marcada sem texto, o botão "Adicionar observação". Nulo
+  /// A observação do instrutor abaixo do comentário do catálogo: o texto
+  /// (recolhível; o ícone de editar só aparece se a avaliação não estiver
+  /// confirmada nem liberada) ou, na falta marcada sem texto, o botão "Adicionar observação". Nulo
   /// quando não há o que mostrar.
   Widget? _buildObservation(ChecklistInfraction infraction) {
     if (!infraction.isMarked) return null;
@@ -1111,7 +1125,9 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
       return InstructorObservation(
         key: ValueKey('observation-${infraction.id}'),
         text: text,
-        onTap: readOnly ? null : () => _editObservation(infraction),
+        expanded: _openObservations.contains(infraction.id),
+        onToggle: () => _toggleObservation(infraction.id),
+        onEdit: readOnly ? null : () => _editObservation(infraction),
       );
     }
     if (readOnly) return null;
@@ -1129,7 +1145,9 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   /// Marca ou troca a nota; ao desmarcar uma falta que tem observação, pede
   /// confirmação antes, porque a observação some junto com a falta.
   Future<void> _onNoteTap(ChecklistInfraction infraction, String noteId) async {
-    if (_viewModel.needsUnmarkConfirmation(infraction.id, noteId)) {
+    final removesObservation =
+        _viewModel.needsUnmarkConfirmation(infraction.id, noteId);
+    if (removesObservation) {
       final confirmed = await showConfirmDialog(
         context,
         title: 'Remover a falta e a observação?',
@@ -1141,7 +1159,11 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
     }
     await _viewModel.toggleNote(infraction.id, noteId);
     // Nota nova, descrição nova: volta recolhida.
-    if (mounted) setState(() => _openComments.remove(infraction.id));
+    if (!mounted) return;
+    setState(() {
+      _openComments.remove(infraction.id);
+      if (removesObservation) _openObservations.remove(infraction.id);
+    });
   }
 
   Future<void> _editObservation(ChecklistInfraction infraction) async {
@@ -1158,6 +1180,10 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
     );
     if (text == null || !mounted) return;
     await _viewModel.setObservation(infraction.id, text);
+    // Observação nova (depois de remover a antiga) vem recolhida.
+    if (mounted && text.trim().isEmpty) {
+      setState(() => _openObservations.remove(infraction.id));
+    }
   }
 
   Widget _buildNoteButtons(ChecklistInfraction infraction) {
