@@ -100,7 +100,7 @@ class SummaryViewModel extends ChangeNotifier {
   /// zerando segundos e milissegundos. Não grava nada: vale só ao confirmar.
   void setStartClock(int hour, int minute) {
     final current = _startTime;
-    if (current == null) return;
+    if (current == null || isEditing) return;
     _startTime = _withClock(current, hour, minute);
     _errorMessage = null;
     _scheduleEndCheck();
@@ -110,7 +110,7 @@ class SummaryViewModel extends ChangeNotifier {
   /// Igual a [setStartClock], para o fim.
   void setEndClock(int hour, int minute) {
     final current = _endTime;
-    if (current == null) return;
+    if (current == null || isEditing) return;
     _endTime = _withClock(current, hour, minute);
     _errorMessage = null;
     _scheduleEndCheck();
@@ -163,6 +163,10 @@ class SummaryViewModel extends ChangeNotifier {
       !_confirming &&
       !_confirmed;
 
+  /// A avaliação é a correção de uma avaliação já aceita: o envio da edição não
+  /// leva horário, então a tela não deixa ajustá-lo.
+  bool get isEditing => _assessment?.editedFromRevision != null;
+
   Future<void> init() async {
     _participantSubscription ??=
         _participantRepository.watchParticipant(participantId).listen((p) {
@@ -177,7 +181,9 @@ class SummaryViewModel extends ChangeNotifier {
 
     if (assessment != null) {
       _startTime = assessment.startTime;
-      _endTime = _now();
+      // Avaliação reaberta (ou edição): o fim já gravado vale; só uma avaliação
+      // nova, sem fim, usa a hora em que a 1.6 abriu.
+      _endTime = assessment.endTime ?? _now();
       final items = await _assessmentRepository.loadItems(assessment.id);
       // As mesmas categorias do checklist: só as do curso da sessão.
       final catalog = await _catalogRepository.loadCatalog(

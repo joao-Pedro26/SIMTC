@@ -429,4 +429,46 @@ void main() {
         'Não foi possível confirmar a avaliação. Tente de novo.');
     expect(vm.canConfirm, isTrue);
   });
+  group('avaliação reaberta e edição (revisão final, I2)', () {
+    test('rascunho que já tem fim gravado começa por ele, não pela hora de agora',
+        () async {
+      final draft = await draftWith({'inf-1': 'inf-1-PM'});
+      await (db.update(db.localAssessments)..where((t) => t.id.equals(draft.id)))
+          .write(LocalAssessmentsCompanion(
+        startTime: Value(DateTime(2026, 9, 30, 8, 10)),
+        endTime: Value(DateTime(2026, 9, 30, 8, 30)),
+      ));
+      final vm = buildViewModel(now: () => DateTime(2026, 9, 30, 11));
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      expect(vm.timesLabel, 'Início 08:10 · Fim 08:30');
+      await vm.confirm();
+
+      final row = await (db.select(db.localAssessments)
+            ..where((t) => t.id.equals(draft.id)))
+          .getSingle();
+      expect(row.endTime, DateTime(2026, 9, 30, 8, 30));
+    });
+
+    test('numa edição o horário não se ajusta (o servidor não recebe horário)',
+        () async {
+      final draft = await draftWith({'inf-1': 'inf-1-PM'});
+      await (db.update(db.localAssessments)..where((t) => t.id.equals(draft.id)))
+          .write(LocalAssessmentsCompanion(
+        startTime: Value(DateTime(2026, 9, 30, 8, 10)),
+        endTime: Value(DateTime(2026, 9, 30, 8, 30)),
+        editedFromRevision: const Value(2),
+      ));
+      final vm = buildViewModel(now: () => DateTime(2026, 9, 30, 11));
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      expect(vm.isEditing, isTrue);
+      vm.setEndClock(9, 0);
+      vm.setStartClock(7, 0);
+
+      expect(vm.timesLabel, 'Início 08:10 · Fim 08:30');
+    });
+  });
 }

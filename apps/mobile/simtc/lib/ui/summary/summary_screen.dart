@@ -405,7 +405,7 @@ class _SummaryScreenState extends State<SummaryScreen> {
   /// seletor de hora (mesmo padrão do campo de data da edição da sessão). O erro
   /// de horário, se houver, aparece sob os dois campos.
   Widget _buildClockFields() {
-    final enabled = !_viewModel.isConfirming;
+    final enabled = !_viewModel.isConfirming && !_viewModel.isEditing;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
