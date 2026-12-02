@@ -1006,7 +1006,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
       );
     }
 
-    final enabled = _adminActionsEnabled(isOffline) && unassigning == null;
+    // "Editar participante" só precisa de conexão (a sessão pode até estar
+    // encerrada: o cadastro é da pessoa, não da sessão); "Desatribuir" segue a
+    // regra de sempre das ações de ADMIN.
+    final canUnassign = _viewModel.canUnassign(participant);
+    final unassignEnabled =
+        canUnassign && _adminActionsEnabled(isOffline) && unassigning == null;
+    final editEnabled = !isOffline && unassigning == null;
+    final enabled = unassignEnabled || editEnabled;
     return SizedBox.square(
       dimension: AppSpacing.touchTarget,
       child: PopupMenuButton<_RowAction>(
@@ -1017,14 +1024,32 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
           AppIcons.more,
           color: enabled ? AppColors.text : AppColors.textMuted,
         ),
-        onSelected: (_) => _confirmUnassign(participant),
-        itemBuilder: (context) => const [
+        onSelected: (action) => switch (action) {
+          _RowAction.unassign => _confirmUnassign(participant),
+          _RowAction.edit => _openEditParticipant(participant),
+        },
+        itemBuilder: (context) => [
+          if (canUnassign)
+            PopupMenuItem(
+              value: _RowAction.unassign,
+              enabled: unassignEnabled,
+              child: const Text('Desatribuir participante'),
+            ),
           PopupMenuItem(
-            value: _RowAction.unassign,
-            child: Text('Desatribuir participante'),
+            value: _RowAction.edit,
+            enabled: editEnabled,
+            child: const Text('Editar participante'),
           ),
         ],
       ),
+    );
+  }
+
+  /// Salvou lá: o cache já mudou e a lista o lê, então nada a baixar.
+  Future<void> _openEditParticipant(SessionParticipant participant) async {
+    await _pushAdmin<bool>(
+      _AdminScreen.editParticipant,
+      AppRoutes.editParticipant(widget.sessionId, participant.id),
     );
   }
 
@@ -1159,7 +1184,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 }
 
 /// O que o ⋮ de uma linha oferece ao ADMIN.
-enum _RowAction { unassign }
+enum _RowAction { unassign, edit }
 
 /// As telas de admin que o detalhe abre (ver `_openAdmin`).
-enum _AdminScreen { edit, consultants, addParticipant }
+enum _AdminScreen { edit, consultants, addParticipant, editParticipant }

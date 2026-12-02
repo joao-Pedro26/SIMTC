@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import 'data/repositories/auth_repository.dart';
 import 'ui/add_participant/add_participant_screen.dart';
+import 'ui/edit_participant/edit_participant_screen.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/checklist/checklist_screen.dart';
 import 'ui/core/form_factor.dart';
@@ -48,6 +49,10 @@ abstract final class AppRoutes {
   /// "Adicionar participante" (tela 1.11, Fase 6A), só para ADMIN.
   static String addParticipant(String sessionId) =>
       '/sessions/$sessionId/participants/new';
+
+  /// "Editar participante" (01/12/2026), só para ADMIN: nome, e-mail e CNH.
+  static String editParticipant(String sessionId, String participantId) =>
+      '/sessions/$sessionId/participants/$participantId/edit';
 
   /// "Consultores" da sessão (tela 1.13, Fase 6B), só para ADMIN.
   static String sessionConsultants(String sessionId) =>
@@ -185,6 +190,18 @@ GoRouter createRouter(
               state,
               AdminDialogSize.addParticipant,
               AddParticipantScreen(sessionId: state.pathParameters['sessionId']!),
+            ),
+          ),
+          GoRoute(
+            path: 'participants/:participantId/edit',
+            pageBuilder: (context, state) => _adminPage(
+              context,
+              state,
+              AdminDialogSize.editParticipant,
+              EditParticipantScreen(
+                sessionId: state.pathParameters['sessionId']!,
+                participantId: state.pathParameters['participantId']!,
+              ),
             ),
           ),
           GoRoute(

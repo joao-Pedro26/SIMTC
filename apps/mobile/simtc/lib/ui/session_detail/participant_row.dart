@@ -126,7 +126,9 @@ class ParticipantRow extends StatelessWidget {
               ),
               child: chip,
             ),
-            if (menu != null)
+            if (menu != null && onTap != null)
+              _buildMenuOverChevron()
+            else if (menu != null)
               menu!
             else if (onTap != null) ...[
               const SizedBox(width: AppSpacing.xs),
@@ -135,6 +137,19 @@ class ParticipantRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  /// O ⋮ do ADMIN logo acima da seta (01/12/2026): a linha continua abrindo o
+  /// que abria, e o menu fica à vista em toda linha. A seta, de 24, fica
+  /// centrada no alvo de 48 do ⋮.
+  Widget _buildMenuOverChevron() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        menu!,
+        const Icon(AppIcons.chevronRight, size: 24, color: AppColors.text3),
+      ],
     );
   }
 

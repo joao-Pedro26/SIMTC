@@ -229,10 +229,15 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
       hasConsultantProfile &&
       situationFor(participant) == ParticipantSituation.pending;
 
-  /// O ⋮ do ADMIN (Fase 6B) aparece na linha de quem está em avaliação com
-  /// outro consultor. Os participantes do próprio ADMIN continuam pelo ⋮ do
-  /// checklist.
-  bool showsAdminMenu(SessionParticipant participant) =>
+  /// O ⋮ do ADMIN aparece em toda linha (01/12/2026): "Editar participante" vale
+  /// para qualquer um; "Desatribuir" só para quem está com outro consultor
+  /// ([canUnassign]). Os participantes do próprio ADMIN continuam pelo ⋮ do
+  /// checklist para desatribuir.
+  bool showsAdminMenu(SessionParticipant participant) => isAdmin;
+
+  /// "Desatribuir participante" no ⋮ (decisão de 09/10/2026): só de quem está em
+  /// avaliação com outro consultor.
+  bool canUnassign(SessionParticipant participant) =>
       isAdmin && situationFor(participant) == ParticipantSituation.other;
 
   /// A avaliação deste aparelho para o participante — só as do consultor
@@ -450,7 +455,7 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
     final participant =
         _participants.where((p) => p.id == participantId).firstOrNull;
     if (participant == null ||
-        !showsAdminMenu(participant) ||
+        !canUnassign(participant) ||
         !adminActionsAllowed ||
         _unassigningParticipantId != null) {
       return;

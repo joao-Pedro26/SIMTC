@@ -24,6 +24,7 @@ import 'package:simtc/router.dart';
 import 'package:simtc/ui/add_participant/add_participant_screen.dart';
 import 'package:simtc/ui/checklist/checklist_screen.dart';
 import 'package:simtc/ui/core/date_labels.dart';
+import 'package:simtc/ui/edit_participant/edit_participant_screen.dart';
 import 'package:simtc/ui/core/form_factor.dart';
 import 'package:simtc/ui/core/theme/app_colors.dart';
 import 'package:simtc/ui/core/theme/app_icons.dart';
@@ -1260,8 +1261,8 @@ void main() {
     });
 
     testWidgets(
-        'o ADMIN vê o ⋮ só na linha de quem está com outro consultor, num '
-        'alvo de 48dp com o ícone na margem da lista', (tester) async {
+        'o ADMIN vê o ⋮ em toda linha, num alvo de 48dp com o ícone na margem '
+        'da lista (na linha de quem está com outro, sem seta)', (tester) async {
       await show(tester, withParticipants: [
         participant('1', 'Ana Paula Ribeiro',
             status: ParticipantStatus.emAvaliacao, assignedTo: 'c-admin'),
@@ -1271,7 +1272,7 @@ void main() {
             status: ParticipantStatus.aprovado, score: 86.4),
       ]);
 
-      expect(find.byIcon(AppIcons.more), findsOneWidget);
+      expect(find.byIcon(AppIcons.more), findsNWidgets(4));
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('participante-3')),
@@ -1280,14 +1281,20 @@ void main() {
         findsOneWidget,
       );
       expect(menuButton(tester, '3').enabled, isTrue);
-      expect(find.byTooltip('Mais opções'), findsOneWidget);
+      expect(find.byTooltip('Mais opções'), findsNWidgets(4));
 
       final target = tester.getRect(
         find.ancestor(of: menuOf('3'), matching: find.byType(SizedBox)).first,
       );
       expect(target.size, const Size(48, 48));
       // A tela de teste tem 420 de largura; a margem da lista é de 20.
-      expect(tester.getRect(find.byIcon(AppIcons.more)).right, 420 - 20);
+      expect(
+        tester.getRect(find.descendant(
+          of: find.byKey(const ValueKey('participante-3')),
+          matching: find.byIcon(AppIcons.more),
+        )).right,
+        420 - 20,
+      );
       // A nota de baixo continua na margem de sempre.
       final row = tester.getRect(find.byKey(const ValueKey('participante-3')));
       final note = tester.getRect(find.text('Em avaliação com outro consultor.'));
@@ -1300,6 +1307,67 @@ void main() {
         ),
         findsNothing,
       );
+    });
+
+
+    // Editar dados do participante (01/12/2026).
+    Future<void> openMenu(WidgetTester tester, String id) async {
+      await tester.tap(menuOf(id));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('consultor comum não tem o ⋮ em linha nenhuma', (tester) async {
+      when(() => auth.currentUser).thenReturn(consultora);
+
+      await show(tester, withParticipants: [
+        participant('2', 'Carlos Eduardo Nunes'),
+        participant('4', 'Juliana Freitas Costa',
+            status: ParticipantStatus.aprovado, score: 86.4),
+      ]);
+
+      expect(find.byIcon(AppIcons.more), findsNothing);
+    });
+
+    testWidgets('na linha de quem está com outro, o menu tem Desatribuir e Editar',
+        (tester) async {
+      await show(tester, withParticipants: [marcos]);
+      await openMenu(tester, '3');
+
+      expect(find.text('Desatribuir participante'), findsOneWidget);
+      expect(find.text('Editar participante'), findsOneWidget);
+    });
+
+    testWidgets('nas outras linhas, o menu tem só "Editar participante"',
+        (tester) async {
+      await show(tester, withParticipants: [participant('2', 'Carlos Eduardo Nunes')]);
+      await openMenu(tester, '2');
+
+      expect(find.text('Editar participante'), findsOneWidget);
+      expect(find.text('Desatribuir participante'), findsNothing);
+    });
+
+    testWidgets('onde a linha abre algo, o ⋮ fica logo acima da seta', (tester) async {
+      await show(tester, withParticipants: [
+        participant('4', 'Juliana Freitas Costa',
+            status: ParticipantStatus.aprovado, score: 86.4),
+      ]);
+
+      final row = find.byKey(const ValueKey('participante-4'));
+      final dots = tester.getRect(find.descendant(of: row, matching: find.byIcon(AppIcons.more)));
+      final arrow =
+          tester.getRect(find.descendant(of: row, matching: find.byIcon(AppIcons.chevronRight)));
+
+      expect(dots.bottom, lessThanOrEqualTo(arrow.top + 0.01));
+      expect(dots.center.dx, closeTo(arrow.center.dx, 0.5));
+    });
+
+    testWidgets('sem conexão, o menu inteiro fica apagado (Editar também precisa de internet)',
+        (tester) async {
+      await goOffline();
+
+      await show(tester, withParticipants: [participant('2', 'Carlos Eduardo Nunes')]);
+
+      expect(menuButton(tester, '2').enabled, isFalse);
     });
 
     testWidgets(
@@ -1509,14 +1577,28 @@ void main() {
       expect(find.text('Desatribuir participante'), findsNothing);
     });
 
-    testWidgets('em sessão concluída, o ⋮ fica apagado', (tester) async {
+    testWidgets(
+        'em sessão concluída, o ⋮ segue à vista: só "Editar participante" vale, '
+        '"Desatribuir" fica apagado', (tester) async {
       await show(
         tester,
         withSession: session(status: SessionStatus.concluido),
         withParticipants: [marcos],
       );
 
-      expect(menuButton(tester, '3').enabled, isFalse);
+      expect(menuButton(tester, '3').enabled, isTrue);
+      await tester.tap(menuOf('3'));
+      await tester.pumpAndSettle();
+
+      PopupMenuItem<Object?> item(String label) =>
+          tester.widget<PopupMenuItem<Object?>>(
+            find.ancestor(
+              of: find.text(label),
+              matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+            ),
+          );
+      expect(item('Desatribuir participante').enabled, isFalse);
+      expect(item('Editar participante').enabled, isTrue);
     });
 
     testWidgets(
@@ -1790,6 +1872,26 @@ void main() {
 
         expect(find.byType(AddParticipantScreen), findsNothing);
         verify(() => participants.syncSession('sess-1')).called(1);
+      });
+
+      testWidgets('"Editar participante" no ⋮ abre a tela de edição por cima da lista',
+          (tester) async {
+        when(() => auth.currentUser).thenReturn(admin);
+        when(() => sessions.watchSession('sess-1'))
+            .thenAnswer((_) => Stream.value(session()));
+        final ana = participant('2', 'Ana Paula Ribeiro');
+        when(() => participants.watchBySession('sess-1'))
+            .thenAnswer((_) => Stream.value([ana]));
+        when(() => participants.findParticipant('2')).thenAnswer((_) async => ana);
+        await showWithRouter(tester, [ana]);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('menu-2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Editar participante'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(EditParticipantScreen), findsOneWidget);
       });
 
       testWidgets('o ícone de pessoas abre "Consultores", e o voltar traz de '

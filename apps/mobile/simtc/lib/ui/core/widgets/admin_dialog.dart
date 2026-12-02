@@ -13,6 +13,7 @@ import '../theme/app_typography.dart';
 /// "4n"); em retrato, no centro, com 640 (quadros "4w", "4x" e "4y").
 enum AdminDialogSize {
   addParticipant(width: 560, top: 80, maxHeight: 640),
+  editParticipant(width: 560, top: 80, maxHeight: 600),
   sessionEdit(width: 600, top: 68, maxHeight: 660),
   consultants(width: 600, top: 68, maxHeight: 660);
 

@@ -495,8 +495,8 @@ void main() {
           .thenAnswer((_) async => const Success<void>(null));
     });
 
-    test('o menu é só do ADMIN, e só de quem está com outro consultor',
-        () async {
+    test('o ⋮ é só do ADMIN e vale em toda linha; "Desatribuir" é só de quem está '
+        'com outro consultor', () async {
       final comigo = participant(
         'p2',
         status: ParticipantStatus.emAvaliacao,
@@ -509,13 +509,17 @@ void main() {
         user: admin,
         withParticipants: [comOutro, comigo, pendente, aprovado],
       );
-      expect(vm.showsAdminMenu(comOutro), isTrue);
-      expect(vm.showsAdminMenu(comigo), isFalse);
-      expect(vm.showsAdminMenu(pendente), isFalse);
-      expect(vm.showsAdminMenu(aprovado), isFalse);
+      for (final p in [comOutro, comigo, pendente, aprovado]) {
+        expect(vm.showsAdminMenu(p), isTrue);
+      }
+      expect(vm.canUnassign(comOutro), isTrue);
+      expect(vm.canUnassign(comigo), isFalse);
+      expect(vm.canUnassign(pendente), isFalse);
+      expect(vm.canUnassign(aprovado), isFalse);
 
       final consultor = await ready(withParticipants: [comOutro]);
       expect(consultor.showsAdminMenu(comOutro), isFalse);
+      expect(consultor.canUnassign(comOutro), isFalse);
     });
 
     test('desatribui, avisa com o nome e baixa o detalhe de novo', () async {
