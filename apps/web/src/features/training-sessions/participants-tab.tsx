@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { UserPlus, Upload, Check, Trash2, PenLine, Clock } from 'lucide-react'
+import { UserPlus, Upload, Check, Trash2, Pencil } from 'lucide-react'
 import { Button } from '@/components/ui/button/button'
 import { ColumnFilter } from '@/components/ui/column-filter/column-filter'
 import { clientApi } from '@/lib/client-api'
@@ -14,7 +14,7 @@ import { useBulkSelection } from '@/lib/use-bulk-selection'
 import { BulkJobProgressModal } from '@/components/ui/bulk-job-modal/bulk-job-progress-modal'
 import { ImportParticipantsModal } from './import-participants-modal'
 import { AssessmentTimesModal } from './assessment-times-modal'
-import { assessmentTimesFromSaved } from '@/lib/assessment-times'
+import { EditParticipantModal } from './edit-participant-modal'
 import type { TrainingSession, TrainingParticipant, ParticipantStatus } from './types'
 import styles from './participants-tab.module.css'
 
@@ -50,13 +50,6 @@ function getDisplayStatus(p: TrainingParticipant): ParticipantStatus {
   return p.status
 }
 
-/** "20/11/2026, 08:30–09:10" para o title do botão de corrigir horário */
-function formatAssessmentWhen(a: NonNullable<TrainingParticipant['assessment']>): string {
-  const t = assessmentTimesFromSaved(a)
-  const date = t.date.split('-').reverse().join('/')
-  return t.end ? `${date}, ${t.start}–${t.end}` : `${date}, ${t.start}`
-}
-
 export function ParticipantsTab({ session, sessionId, onRefresh, currentConsultantId, readOnly }: ParticipantsTabProps) {
   const confirm = useConfirm()
   const toast = useToast()
@@ -74,6 +67,11 @@ export function ParticipantsTab({ session, sessionId, onRefresh, currentConsulta
   // inclusive com a sessão concluída (é quando os documentos são gerados).
   const canEditTimes = !readOnly
   const [timesTarget, setTimesTarget] = useState<TrainingParticipant | null>(null)
+  // O lápis abre a janela de edição, que reúne dados, preview da assinatura,
+  // horário da avaliação e remover assinatura. Guarda só o id: a janela lê o
+  // participante atual da lista (some o preview quando a assinatura é removida).
+  const [editTargetId, setEditTargetId] = useState<string | null>(null)
+  const editTarget = session.participants.find((p) => p.id === editTargetId) ?? null
 
   const tipoOptions = [
     { label: 'Teoria',        value: 'SOMENTE_TEORICA'  },
@@ -198,7 +196,7 @@ export function ParticipantsTab({ session, sessionId, onRefresh, currentConsulta
       return p.type === 'SOMENTE_TEORICA' || ds === 'APROVADO' || ds === 'NAO_RECOMENDADO'
     })
 
-  const totalCols = 4 + (canEdit ? 2 : 0)
+  const totalCols = 4 + (canEdit ? 1 : 0) + (readOnly ? 0 : 1)
 
   return (
     <div className={styles.wrapper}>
@@ -356,7 +354,7 @@ export function ParticipantsTab({ session, sessionId, onRefresh, currentConsulta
                   options={avaliacaoOptions}
                   className={`${styles.th} ${styles.center}`}
                 />
-                {canEdit && <th className={styles.th} />}
+                {!readOnly && <th className={styles.th} />}
               </tr>
             </thead>
             <tbody>
@@ -399,39 +397,29 @@ export function ParticipantsTab({ session, sessionId, onRefresh, currentConsulta
                         {p.status === 'APROVADO' && p.score !== null && (
                           <span className={styles.scoreHint}> {Math.round(p.score)}%</span>
                         )}
-                        {canEditTimes && p.assessment && p.status !== 'EM_AVALIACAO' && (
+                      </td>
+                      {!readOnly && (
+                        <td className={styles.td}>
                           <button
                             type="button"
-                            className={styles.timesBtn}
-                            onClick={() => setTimesTarget(p)}
+                            className={styles.editBtn}
+                            onClick={() => setEditTargetId(p.id)}
                             disabled={busy}
-                            title={`Avaliação em ${formatAssessmentWhen(p.assessment)}. Clique para corrigir a data e o horário`}
-                            aria-label={`Corrigir data e horário da avaliação de ${p.name}`}
+                            title="Editar participante"
+                            aria-label={`Editar ${p.name}`}
                           >
-                            <Clock size={14} />
+                            <Pencil size={14} />
                           </button>
-                        )}
-                      </td>
-                      {canEdit && (
-                        <td className={styles.td}>
-                          {p.hasSignature && (
+                          {canEdit && (
                             <button
-                              className={styles.signatureBtn}
-                              onClick={() => removeSignature(p)}
-                              disabled={busy}
-                              title="Assinatura salva. Clique para remover"
+                              className={styles.deleteBtn}
+                              onClick={() => removeParticipant(p.id)}
+                              disabled={busy || p.status === 'EM_AVALIACAO'}
+                              title="Remover participante"
                             >
-                              <PenLine size={14} />
+                              <Trash2 size={14} />
                             </button>
                           )}
-                          <button
-                            className={styles.deleteBtn}
-                            onClick={() => removeParticipant(p.id)}
-                            disabled={busy || p.status === 'EM_AVALIACAO'}
-                            title="Remover participante"
-                          >
-                            <Trash2 size={14} />
-                          </button>
                         </td>
                       )}
                     </tr>
@@ -467,6 +455,29 @@ export function ParticipantsTab({ session, sessionId, onRefresh, currentConsulta
             onRefresh()
           }}
           onClose={() => setBulkJobId(null)}
+        />
+      )}
+
+      {editTarget && (
+        <EditParticipantModal
+          participant={editTarget}
+          canEdit={canEdit}
+          hasAssessmentToEdit={canEditTimes && !!editTarget.assessment && editTarget.status !== 'EM_AVALIACAO'}
+          onClose={() => setEditTargetId(null)}
+          onEditTimes={() => {
+            setTimesTarget(editTarget)
+            setEditTargetId(null)
+          }}
+          onRemoveSignature={() => void removeSignature(editTarget)}
+          onSaved={async (documentsCleared) => {
+            setEditTargetId(null)
+            toast.success(
+              documentsCleared
+                ? 'Dados atualizados. Certificado e relatório apagados: gere os documentos de novo.'
+                : 'Dados atualizados.',
+            )
+            await onRefresh()
+          }}
         />
       )}
 
