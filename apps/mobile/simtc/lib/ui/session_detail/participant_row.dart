@@ -151,8 +151,14 @@ class ParticipantRow extends StatelessWidget {
   /// O ⋮ do ADMIN no alto, acima da seta (01/12/2026): a seta fica centrada na
   /// altura do cabeçalho e o ⋮ (menor) encosta no topo.
   Widget _buildMenuOverChevron() {
-    return SizedBox(
-      width: AppSpacing.touchTarget,
+    // 76 de altura mínima: a seta (24) no meio começa em 26, e o ⋮ (alvo de
+    // 32, ícone de 20) termina antes disso.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(
+        minWidth: AppSpacing.touchTarget,
+        maxWidth: AppSpacing.touchTarget,
+        minHeight: 76,
+      ),
       child: Stack(
         alignment: Alignment.center,
         children: [

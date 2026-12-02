@@ -1016,7 +1016,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     final enabled = unassignEnabled || editEnabled;
     return SizedBox(
       width: AppSpacing.touchTarget,
-      height: 36,
+      height: 32,
       child: PopupMenuButton<_RowAction>(
         key: ValueKey('menu-${participant.id}'),
         tooltip: 'Mais opções',
