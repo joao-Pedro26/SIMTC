@@ -777,6 +777,36 @@ describe('ParticipantsService', () => {
       expect(result.documentsCleared).toBe(false);
     });
 
+    it('nome gravado com espaço nas pontas: mudar só o e-mail (com o nome aparado) não apaga documentos', async () => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue(
+        record({ participant: { ...stored, name: 'Ana ' } }),
+      );
+
+      const result = (await service.updateParticipantData('tp1', { name: 'Ana', email: 'nova@x.com' } as any)) as any;
+
+      expect(result.documentsCleared).toBe(false);
+      expect(mockPrisma.certificate.deleteMany).not.toHaveBeenCalled();
+      expect(mockStorage.delete).not.toHaveBeenCalled();
+    });
+
+    it('a resposta não traz os documentos que acabaram de ser apagados', async () => {
+      const result = (await service.updateParticipantData('tp1', { name: 'Ana Paula' } as any)) as any;
+
+      expect(result.documentsCleared).toBe(true);
+      expect(result.certificate).toBeNull();
+      expect(result.assessment.reportPdfUrl).toBeNull();
+    });
+
+    it('certificado sem arquivo (geração interrompida) não conta como documento apagado', async () => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue(
+        record({ certificate: { id: 'c1', pdfUrl: '' }, assessment: { id: 'pa1', reportPdfUrl: null } }),
+      );
+
+      const result = (await service.updateParticipantData('tp1', { name: 'Ana Paula' } as any)) as any;
+
+      expect(result.documentsCleared).toBe(false);
+    });
+
     it('null limpa e-mail e CNH; campo ausente não aparece no update', async () => {
       await service.updateParticipantData('tp1', {
         email: null,

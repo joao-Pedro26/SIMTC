@@ -557,13 +557,14 @@ export class ParticipantsService {
     const current = record.participant;
     const day = (value: Date | null | undefined) => (value ? value.toISOString().slice(0, 10) : null);
     const printedDataChanged =
-      (data.name !== undefined && data.name !== current.name) ||
+      (data.name !== undefined && data.name !== current.name.trim()) ||
       (data.cnhCategory !== undefined && data.cnhCategory !== current.cnhCategory) ||
       (data.cnhExpiration !== undefined && day(data.cnhExpiration) !== day(current.cnhExpiration));
 
     const certificatePath = record.certificate?.pdfUrl?.split('/certificates/')[1];
     const reportPath = record.assessment?.reportPdfUrl?.split('/reports/')[1];
-    const hasDocuments = !!record.certificate || !!record.assessment?.reportPdfUrl;
+    // Certificado sem arquivo (geração interrompida) não é documento pronto.
+    const hasDocuments = !!record.certificate?.pdfUrl || !!record.assessment?.reportPdfUrl;
     const clearDocuments = printedDataChanged && hasDocuments;
 
     const participant = await this.prisma.$transaction(async (tx) => {
@@ -591,7 +592,14 @@ export class ParticipantsService {
       }
     }
 
-    return { ...withPublicParticipant({ ...record, participant }), documentsCleared: clearDocuments };
+    // A resposta não pode apontar para o que acabou de ser apagado.
+    const cleared = clearDocuments
+      ? {
+          certificate: null,
+          assessment: record.assessment ? { ...record.assessment, reportPdfUrl: null } : null,
+        }
+      : {};
+    return { ...withPublicParticipant({ ...record, ...cleared, participant }), documentsCleared: clearDocuments };
   }
 
   /**
