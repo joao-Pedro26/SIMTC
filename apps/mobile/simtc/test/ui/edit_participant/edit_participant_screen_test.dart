@@ -187,8 +187,7 @@ void main() {
 
     final sent = verify(() => api.patch<Map<String, dynamic>>(patchPath,
         data: captureAny(named: 'data'))).captured.single as Map;
-    expect(sent['cnhExpiration'], '2027-03-12');
-    expect(sent['name'], 'Ana');
+    expect(sent, {'cnhExpiration': '2027-03-12'});
     expect(await closed, true);
     expect(find.text('Dados atualizados.'), findsOneWidget);
   });

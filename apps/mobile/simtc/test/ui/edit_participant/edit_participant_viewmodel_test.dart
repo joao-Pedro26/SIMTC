@@ -170,9 +170,9 @@ void main() {
       expect(vm.documentsCleared, isTrue);
       verify(() => participants.updateData('tp-1',
           name: 'Ana Paula',
-          email: 'ana@x.com',
-          cnhCategory: 'AB',
-          cnhExpiration: '2027-03-12')).called(1);
+          email: null,
+          cnhCategory: (value: 'AB'),
+          cnhExpiration: (value: '2027-03-12'))).called(1);
     });
 
     test('e-mail e CNH vazios vão como null', () async {
@@ -186,10 +186,10 @@ void main() {
 
       expect(vm.documentsCleared, isFalse);
       verify(() => participants.updateData('tp-1',
-          name: 'Ana',
-          email: null,
-          cnhCategory: null,
-          cnhExpiration: null)).called(1);
+          name: null,
+          email: (value: null),
+          cnhCategory: (value: null),
+          cnhExpiration: (value: null))).called(1);
     });
 
     test('recusa do servidor: false, com a mensagem, e a tela segue aberta', () async {
@@ -204,6 +204,85 @@ void main() {
       expect(saved, isFalse);
       expect(vm.errorMessage, 'E-mail inválido');
       expect(vm.isSaving, isFalse);
+    });
+
+    test('só o e-mail mudou: só o e-mail vai (o resto do cache pode estar velho)',
+        () async {
+      updateAnswers(const Success(false));
+      final vm = (await opened())..setEmail('nova@x.com');
+
+      await vm.save();
+
+      verify(() => participants.updateData('tp-1',
+          name: null,
+          email: (value: 'nova@x.com'),
+          cnhCategory: null,
+          cnhExpiration: null)).called(1);
+    });
+
+    test('cache sem e-mail (versão antiga): corrigir só a validade não manda o e-mail',
+        () async {
+      when(() => participants.findParticipant('tp-1')).thenAnswer((_) async =>
+          const SessionParticipant(
+            id: 'tp-1',
+            sessionId: 'sess-1',
+            name: 'Ana',
+            maskedCpf: '042.118.***-**',
+            participationType: ParticipationType.teoricaEPratica,
+            status: ParticipantStatus.pendente,
+            cnhCategory: 'B',
+            cnhExpiration: '2026-01-10',
+          ));
+      updateAnswers(const Success(false));
+      final vm = (await opened())..setCnhExpiration('12/03/2027');
+
+      await vm.save();
+
+      verify(() => participants.updateData('tp-1',
+          name: null,
+          email: null,
+          cnhCategory: null,
+          cnhExpiration: (value: '2027-03-12'))).called(1);
+    });
+
+    test('nome gravado com espaço nas pontas: sem mudança, o Salvar fica fechado',
+        () async {
+      when(() => participants.findParticipant('tp-1')).thenAnswer((_) async =>
+          const SessionParticipant(
+            id: 'tp-1',
+            sessionId: 'sess-1',
+            name: 'Ana ',
+            maskedCpf: '042.118.***-**',
+            participationType: ParticipationType.teoricaEPratica,
+            status: ParticipantStatus.pendente,
+          ));
+
+      final vm = await opened();
+
+      expect(vm.hasChanges, isFalse);
+      expect(vm.canSave, isFalse);
+    });
+
+    test('CNH incompleta no cadastro (só categoria): dá para corrigir o nome', () async {
+      when(() => participants.findParticipant('tp-1')).thenAnswer((_) async =>
+          const SessionParticipant(
+            id: 'tp-1',
+            sessionId: 'sess-1',
+            name: 'Ana',
+            maskedCpf: '042.118.***-**',
+            participationType: ParticipationType.teoricaEPratica,
+            status: ParticipantStatus.pendente,
+            cnhCategory: 'B',
+          ));
+      final vm = (await opened())..setName('Ana Paula');
+
+      expect(vm.canSave, isTrue);
+
+      vm.setCnhExpiration('12/03/2027');
+      expect(vm.canSave, isTrue, reason: 'agora a CNH está completa');
+
+      vm.setCnhCategory(null);
+      expect(vm.canSave, isFalse, reason: 'mexeu na CNH e deixou pela metade');
     });
 
     test('dois toques seguidos chamam o repositório uma vez só', () async {

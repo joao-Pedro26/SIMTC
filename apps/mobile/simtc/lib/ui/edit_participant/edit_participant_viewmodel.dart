@@ -86,24 +86,29 @@ class EditParticipantViewModel extends ChangeNotifier {
     return date != null && isCalendarDateBefore(date, _now());
   }
 
+  String get _originalDateText {
+    final expiration = _participant?.cnhExpiration;
+    return expiration == null ? '' : brDateFromCalendar(expiration);
+  }
+
+  bool get _nameChanged => _name.trim() != (_participant?.name.trim() ?? '');
+  bool get _emailChanged => _email.trim() != (_participant?.email ?? '');
+  bool get _categoryChanged => _cnhCategory != _participant?.cnhCategory;
+  bool get _dateChanged => _cnhExpirationText != _originalDateText;
+
+  /// A CNH só é conferida se foi mexida (um cadastro antigo com só categoria ou
+  /// só validade não impede corrigir o nome): vazia ou completa, com data real.
   bool get _cnhValid {
+    if (!_categoryChanged && !_dateChanged) return true;
     final hasCategory = _cnhCategory != null;
     final hasDate = _cnhExpirationText.isNotEmpty;
     if (hasCategory != hasDate) return false;
     return !hasDate || calendarDateFromBr(_cnhExpirationText) != null;
   }
 
-  bool get hasChanges {
-    final original = _participant;
-    if (original == null) return false;
-    final originalDate = original.cnhExpiration == null
-        ? ''
-        : brDateFromCalendar(original.cnhExpiration!);
-    return _name.trim() != original.name ||
-        _email.trim() != (original.email ?? '') ||
-        _cnhCategory != original.cnhCategory ||
-        _cnhExpirationText != originalDate;
-  }
+  bool get hasChanges =>
+      _participant != null &&
+      (_nameChanged || _emailChanged || _categoryChanged || _dateChanged);
 
   bool get canSave =>
       !_loading &&
@@ -168,14 +173,16 @@ class EditParticipantViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
+      // Só o que mudou vai para o servidor (ver `updateData`).
       final email = _email.trim();
-      final date = calendarDateFromBr(_cnhExpirationText);
       final result = await _participantRepository.updateData(
         participantId,
-        name: _name.trim(),
-        email: email.isEmpty ? null : email,
-        cnhCategory: _cnhCategory,
-        cnhExpiration: date,
+        name: _nameChanged ? _name.trim() : null,
+        email: _emailChanged ? (value: email.isEmpty ? null : email) : null,
+        cnhCategory: _categoryChanged ? (value: _cnhCategory) : null,
+        cnhExpiration: _dateChanged
+            ? (value: calendarDateFromBr(_cnhExpirationText))
+            : null,
       );
       switch (result) {
         case Success(data: final cleared):

@@ -2143,11 +2143,13 @@ void main() {
           .thenThrow(error);
     }
 
+    /// Por padrão muda os quatro; um campo `null` é "não mexe", e
+    /// `(value: null)` é "limpa".
     Future<Result<bool>> update({
-      String name = 'Ana Paula',
-      String? email = 'nova@x.com',
-      String? cnhCategory = 'AB',
-      String? cnhExpiration = '2027-03-12',
+      String? name = 'Ana Paula',
+      ({String? value})? email = const (value: 'nova@x.com'),
+      ({String? value})? cnhCategory = const (value: 'AB'),
+      ({String? value})? cnhExpiration = const (value: '2027-03-12'),
     }) {
       return repository.updateData(
         'tp-1',
@@ -2184,12 +2186,17 @@ void main() {
       await seed();
       answer({'id': 'tp-1', 'documentsCleared': false});
 
-      final result =
-          await update(email: null, cnhCategory: null, cnhExpiration: null);
+      final result = await update(
+        name: null,
+        email: const (value: null),
+        cnhCategory: const (value: null),
+        cnhExpiration: const (value: null),
+      );
 
       expect(result.dataOrNull, isFalse);
       final sent = verify(() => api.patch<Map<String, dynamic>>(path,
           data: captureAny(named: 'data'))).captured.single as Map;
+      expect(sent.containsKey('name'), isFalse);
       expect(sent['email'], isNull);
       expect(sent.containsKey('email'), isTrue);
       expect(sent['cnhCategory'], isNull);
@@ -2198,6 +2205,30 @@ void main() {
       expect(row.email, isNull);
       expect(row.cnhCategory, isNull);
       expect(row.cnhExpiration, isNull);
+    });
+
+    test('manda só o que mudou, e só isso muda no cache (o resto pode estar velho)',
+        () async {
+      await seed();
+      await (db.update(db.participants)..where((t) => t.id.equals('tp-1')))
+          .write(const ParticipantsCompanion(email: Value(null)));
+      answer({'id': 'tp-1', 'documentsCleared': false});
+
+      await update(
+        name: null,
+        email: null,
+        cnhCategory: null,
+        cnhExpiration: const (value: '2027-03-12'),
+      );
+
+      final sent = verify(() => api.patch<Map<String, dynamic>>(path,
+          data: captureAny(named: 'data'))).captured.single;
+      expect(sent, {'cnhExpiration': '2027-03-12'});
+      final row = await db.select(db.participants).getSingle();
+      expect(row.cnhExpiration, '2027-03-12');
+      expect(row.name, 'Ana', reason: 'não foi enviado, não muda');
+      expect(row.cnhCategory, 'B');
+      expect(row.email, isNull);
     });
 
     test('resposta sem documentsCleared vale false', () async {

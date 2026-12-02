@@ -705,21 +705,25 @@ class ParticipantRepository {
   /// gerados (nome ou CNH mudaram): a tela avisa para gerar de novo.
   Future<Result<bool>> updateData(
     String participantId, {
-    required String name,
-    required String? email,
-    required String? cnhCategory,
-    required String? cnhExpiration,
+    String? name,
+    ({String? value})? email,
+    ({String? value})? cnhCategory,
+    ({String? value})? cnhExpiration,
   }) async {
+    // Só o que mudou vai: o cache pode estar velho (ou sem e-mail, em quem
+    // atualizou o app), e reenviar tudo desfaria correções feitas no painel.
+    // Campo `null` = não mexe; `(value: null)` = limpa.
+    final body = <String, Object?>{
+      if (name != null) 'name': name,
+      if (email != null) 'email': email.value,
+      if (cnhCategory != null) 'cnhCategory': cnhCategory.value,
+      if (cnhExpiration != null) 'cnhExpiration': cnhExpiration.value,
+    };
     final bool documentsCleared;
     try {
       final response = await _api.patch<Map<String, dynamic>>(
         '/participants/$participantId',
-        data: {
-          'name': name,
-          'email': email,
-          'cnhCategory': cnhCategory,
-          'cnhExpiration': cnhExpiration,
-        },
+        data: body,
       );
       documentsCleared = response.data?['documentsCleared'] == true;
     } on ApiException catch (error) {
@@ -740,10 +744,14 @@ class ParticipantRepository {
             ..where((t) => t.id.equals(participantId)))
           .write(
         ParticipantsCompanion(
-          name: Value(name),
-          email: Value(email),
-          cnhCategory: Value(cnhCategory),
-          cnhExpiration: Value(cnhExpiration),
+          name: name == null ? const Value.absent() : Value(name),
+          email: email == null ? const Value.absent() : Value(email.value),
+          cnhCategory: cnhCategory == null
+              ? const Value.absent()
+              : Value(cnhCategory.value),
+          cnhExpiration: cnhExpiration == null
+              ? const Value.absent()
+              : Value(cnhExpiration.value),
         ),
       );
     } catch (_) {
