@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart';
 
 import '../../utils/result.dart';
@@ -727,7 +729,17 @@ class ParticipantRepository {
       );
       documentsCleared = response.data?['documentsCleared'] == true;
     } on ApiException catch (error) {
+      // 403 (desde 02/12/2026): o consultor não está mais no treinamento, ou
+      // ele saiu de andamento. A mensagem do servidor diz qual, e a sessão é
+      // baixada de novo para o ⋮ refletir o estado real.
+      if (error.statusCode == 403) {
+        final row = await (_db.select(_db.participants)
+              ..where((t) => t.id.equals(participantId)))
+            .getSingleOrNull();
+        if (row != null) unawaited(syncSession(row.sessionId));
+      }
       final ownMessage = error.statusCode == 400 ||
+          error.statusCode == 403 ||
           error.statusCode == 404 ||
           error.isNetworkError;
       return Failure(error, ownMessage ? error.message : _updateFailed);

@@ -2260,6 +2260,27 @@ void main() {
       expect(((await update()) as Failure<bool>).message, 'Participante não encontrado');
     });
 
+    test('403 (consultor fora do treinamento, ou treinamento que saiu de '
+        'andamento): mostra a mensagem do servidor e baixa a sessão de novo',
+        () async {
+      await seed();
+      when(() => api.get<Map<String, dynamic>>(any())).thenThrow(
+          const ApiException(message: 'Sem conexão', isNetworkError: true));
+      failWith(const ApiException(
+        message: 'Este treinamento não está em andamento: o participante não '
+            'pode mais ser editado.',
+        statusCode: 403,
+      ));
+
+      final result = await update();
+
+      expect((result as Failure<bool>).message,
+          'Este treinamento não está em andamento: o participante não pode mais ser editado.');
+      await pumpEventQueue();
+      verify(() => api.get<Map<String, dynamic>>('/training-sessions/sess-1')).called(1);
+      expect((await db.select(db.participants).getSingle()).name, 'Ana');
+    });
+
     test('outro erro: mensagem genérica, cache intocado', () async {
       await seed();
       failWith(const ApiException(message: 'boom', statusCode: 500));
