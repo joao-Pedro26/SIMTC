@@ -74,7 +74,7 @@ class ParticipantRow extends StatelessWidget {
       color: muted ? AppColors.background : AppColors.surface,
       child: InkWell(
         onTap: onTap,
-        child: Container(
+        child: _withMenu(Container(
           padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg - 1),
           decoration: BoxDecoration(
             border: Border(top: BorderSide(color: accentColor, width: 0.8)),
@@ -96,7 +96,7 @@ class ParticipantRow extends StatelessWidget {
               ],
             ],
           ),
-        ),
+        )),
       ),
     );
   }
@@ -104,68 +104,65 @@ class ParticipantRow extends StatelessWidget {
   /// A fatia da largura da linha que o chip pode ocupar antes de quebrar.
   static const double _chipMaxShare = 0.55;
 
+  /// A fatia da largura da linha que o chip pode ocupar antes de quebrar.
+  static const double _chipMaxShare = 0.55;
+
   Widget _buildHeader() {
     return Padding(
-      // Com o menu, o recuo da direita encolhe: é o ícone do ⋮, e não a área
-      // de toque de 48dp, que fica na margem da lista — como o "adicionar" do
-      // título "Participantes".
-      padding: EdgeInsets.only(
-        left: horizontalInset,
-        right: menu == null ? horizontalInset : horizontalInset - AppSpacing.md,
-      ),
+      padding: EdgeInsets.only(left: horizontalInset, right: _headerRight),
       child: LayoutBuilder(
-        builder: (context, constraints) => _wrapForChevron(Row(
-          crossAxisAlignment: menu != null && onTap != null
-              ? CrossAxisAlignment.stretch
-              : CrossAxisAlignment.center,
+        builder: (context, constraints) => Row(
           children: [
-            Expanded(child: Align(alignment: Alignment.centerLeft, child: _buildIdentity())),
+            Expanded(child: _buildIdentity()),
             const SizedBox(width: AppSpacing.md),
-            // Um chip longo ("Avaliando · você · aguardando internet") quebra
-            // em duas linhas em vez de empurrar o nome e estourar a linha.
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth: constraints.maxWidth * _chipMaxShare,
               ),
-              child: Center(child: chip),
+              child: chip,
             ),
-            if (menu != null && onTap != null)
-              _buildMenuOverChevron()
-            else if (menu != null)
-              menu!
-            else if (onTap != null) ...[
-              const SizedBox(width: AppSpacing.xs),
-              const Icon(AppIcons.chevronRight, size: 24, color: AppColors.text3),
-            ],
+            ..._trailing,
           ],
-        )),
+        ),
       ),
     );
   }
 
-  /// Com o ⋮ acima da seta, a linha estica até a altura do cabeçalho para a
-  /// seta ficar no meio dele.
-  Widget _wrapForChevron(Widget row) =>
-      menu != null && onTap != null ? IntrinsicHeight(child: row) : row;
+  /// Com o ⋮ (ADMIN), a direita da linha reserva uma coluna de 48: é onde a
+  /// seta fica centrada na vertical e onde o ⋮ pousa, no alto do cartão.
+  double get _headerRight =>
+      menu == null ? horizontalInset : horizontalInset - AppSpacing.md;
 
-  /// O ⋮ do ADMIN no alto, acima da seta (01/12/2026): a seta fica centrada na
-  /// altura do cabeçalho e o ⋮ (menor) encosta no topo.
-  Widget _buildMenuOverChevron() {
-    // 76 de altura mínima: a seta (24) no meio começa em 26, e o ⋮ (alvo de
-    // 32, ícone de 20) termina antes disso.
-    return ConstrainedBox(
-      constraints: const BoxConstraints(
-        minWidth: AppSpacing.touchTarget,
-        maxWidth: AppSpacing.touchTarget,
-        minHeight: 76,
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
+  List<Widget> get _trailing => [
+        if (menu != null)
+          SizedBox(
+            width: AppSpacing.touchTarget,
+            child: onTap == null
+                ? null
+                : const Center(
+                    child: Icon(AppIcons.chevronRight,
+                        size: 24, color: AppColors.text3),
+                  ),
+          )
+        else if (onTap != null) ...[
+          const SizedBox(width: AppSpacing.xs),
           const Icon(AppIcons.chevronRight, size: 24, color: AppColors.text3),
-          Align(alignment: Alignment.topCenter, child: menu!),
         ],
-      ),
+      ];
+
+  /// O ⋮ do ADMIN no alto do cartão, na altura do nome (01/12/2026) e na mesma
+  /// coluna da seta. Fica na faixa de cima do cartão, dentro da área tocável.
+  Widget _withMenu(Widget card) {
+    if (menu == null) return card;
+    return Stack(
+      children: [
+        card,
+        Positioned(
+          top: 0,
+          right: horizontalInset - AppSpacing.md,
+          child: menu!,
+        ),
+      ],
     );
   }
 

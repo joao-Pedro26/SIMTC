@@ -1376,10 +1376,12 @@ void main() {
       final chip = tester.getRect(find.text('Aprovado · 86%'));
 
       expect(dots.width, closeTo(20, 0.5));
-      expect(dots.bottom, lessThanOrEqualTo(arrow.top - 1));
-      // A seta na altura do chip, que está no meio do cabeçalho.
+      // O ⋮ na altura do nome ou acima, na mesma coluna da seta, sem tocá-la.
+      expect(dots.center.dy, lessThanOrEqualTo(name.center.dy));
+      expect(dots.bottom, lessThanOrEqualTo(arrow.top));
+      expect(dots.center.dx, closeTo(arrow.center.dx, 0.5));
+      // A seta e a tag, centradas na vertical uma com a outra.
       expect(arrow.center.dy, closeTo(chip.center.dy, 1));
-      expect(name.top, lessThan(arrow.center.dy));
     });
 
     testWidgets('sem conexão, o menu inteiro fica apagado (Editar também precisa de internet)',
