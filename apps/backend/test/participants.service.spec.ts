@@ -860,6 +860,52 @@ describe('ParticipantsService', () => {
     });
   });
 
+
+  // ─── getSignaturePreview (admin) ─────────────────────────────────────────
+
+  describe('getSignaturePreview', () => {
+    const inscricao = (signaturePath: string | null = 'participants/part-1/1.png') => ({
+      id: 'tp-1',
+      participant: { id: 'part-1', signaturePath },
+    });
+
+    it('devolve a URL assinada de 300 s da assinatura salva', async () => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue(inscricao());
+
+      const result = await service.getSignaturePreview('tp-1');
+
+      expect(result).toEqual({ url: 'https://storage/signed.png?token=abc' });
+      expect(mockStorage.getSignedUrl).toHaveBeenCalledWith('signatures', 'participants/part-1/1.png', 300);
+    });
+
+    it('sem assinatura: { url: null } e não assina nada', async () => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue(inscricao(null));
+
+      expect(await service.getSignaturePreview('tp-1')).toEqual({ url: null });
+      expect(mockStorage.getSignedUrl).not.toHaveBeenCalled();
+    });
+
+    it('falha ao assinar vira { url: null }, sem erro', async () => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue(inscricao());
+      mockStorage.getSignedUrl.mockRejectedValue(new Error('storage fora do ar'));
+
+      expect(await service.getSignaturePreview('tp-1')).toEqual({ url: null });
+    });
+
+    it('404 quando o participante não existe', async () => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue(null);
+
+      await expect(service.getSignaturePreview('x')).rejects.toThrow(NotFoundException);
+    });
+
+    it('o controller exige ADMIN, depois do JwtAuthGuard e do RolesGuard', () => {
+      const handler = ParticipantsController.prototype.getSignaturePreview;
+      const reflector = new Reflector();
+      expect(reflector.get<UserRole[]>(ROLES_KEY, handler)).toEqual([UserRole.ADMIN]);
+      expect(reflector.get(GUARDS_METADATA, handler)).toEqual([JwtAuthGuard, RolesGuard]);
+    });
+  });
+
   // ─── removeParticipant ───────────────────────────────────────────────────
 
   describe('removeParticipant', () => {

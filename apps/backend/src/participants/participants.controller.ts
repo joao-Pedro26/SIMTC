@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Param, Body, UseGuards, Patch, Delete, HttpCode, HttpStatus, Inject, MaxFileSizeValidator, ParseFilePipe, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Controller, Get, Header, Post, Param, Body, UseGuards, Patch, Delete, HttpCode, HttpStatus, Inject, MaxFileSizeValidator, ParseFilePipe, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -143,6 +143,16 @@ export class ParticipantsController {
     @Body() dto: UpdateParticipantDataDto,
   ) {
     return this.service.updateParticipantData(participantId, dto);
+  }
+
+  @Get('participants/:participantId/signature')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Admin vê a assinatura salva do participante (URL assinada de curta duração, ou null)' })
+  getSignaturePreview(@Param('participantId') participantId: string) {
+    return this.service.getSignaturePreview(participantId);
   }
 
   @Delete('participants/:participantId/signature')

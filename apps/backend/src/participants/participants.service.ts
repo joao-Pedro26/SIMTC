@@ -19,6 +19,8 @@ import { isValidCnhCategory } from './cnh.constants';
 const SIGNATURE_ACTIONS: SignatureAction[] = ['keep', 'replace', 'none'];
 /** Validade da signed URL da prévia: basta para o `<img>` carregar, não serve para compartilhar. */
 const SIGNATURE_PREVIEW_TTL_SECONDS = 120;
+/** Prévia do admin na janela de edição: a janela pode ficar aberta enquanto ele confere os dados. */
+const SIGNATURE_ADMIN_PREVIEW_TTL_SECONDS = 300;
 
 @Injectable()
 export class ParticipantsService {
@@ -489,6 +491,28 @@ export class ParticipantsService {
       include: { participant: true },
     });
     return withPublicParticipant(updated);
+  }
+
+  /**
+   * Prévia da assinatura salva, para o admin conferir na janela de edição:
+   * URL assinada de curta duração, ou `null` se não há assinatura ou se o
+   * Storage falhou (a janela mostra "não foi possível carregar", sem erro).
+   */
+  async getSignaturePreview(trainingParticipantId: string): Promise<{ url: string | null }> {
+    const record = await this.prisma.trainingParticipant.findUnique({
+      where: { id: trainingParticipantId },
+      select: { participant: { select: { signaturePath: true } } },
+    });
+    if (!record) throw new NotFoundException('Participante não encontrado');
+
+    const path = record.participant.signaturePath;
+    if (!path) return { url: null };
+    try {
+      return { url: await this.storage.getSignedUrl(SIGNATURE_BUCKET, path, SIGNATURE_ADMIN_PREVIEW_TTL_SECONDS) };
+    } catch (error) {
+      this.logger.warn(`Não foi possível assinar a URL da assinatura: ${String(error)}`);
+      return { url: null };
+    }
   }
 
   /**
