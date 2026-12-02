@@ -1589,14 +1589,64 @@ void main() {
       await repository.setObservation(
           localAssessmentId: a.id, infractionId: 'inf-1', observation: 'Parou');
 
-      final payload = await repository.editPayload(await row(a.id));
+      final saved = await row(a.id);
+      final payload = await repository.editPayload(saved);
 
       expect(payload, {
         'knownRevision': 5,
+        'startTime': saved.startTime.toUtc().toIso8601String(),
+        'endTime': saved.endTime!.toUtc().toIso8601String(),
         'items': [
           {'infractionNoteId': 'note-m', 'observation': 'Parou'},
         ],
       });
+    });
+
+    test('editPayload leva o horário corrigido em UTC (02/12/2026)', () async {
+      final a = await editRow('tp-1', endTime: DateTime(2026, 9, 29, 8, 45));
+      await write(
+        a.id,
+        LocalAssessmentsCompanion(startTime: Value(DateTime(2026, 9, 29, 8, 5))),
+      );
+
+      final payload = await repository.editPayload(await row(a.id));
+
+      expect(payload['startTime'], DateTime(2026, 9, 29, 8, 5).toUtc().toIso8601String());
+      expect(payload['endTime'], DateTime(2026, 9, 29, 8, 45).toUtc().toIso8601String());
+    });
+
+    test('saveEditResult com o startTime do servidor o grava no participante, '
+        'como texto exato', () async {
+      await seedSession();
+      await seedParticipant('tp-1');
+      final a = await editRow('tp-1');
+
+      await repository.saveEditResult(a.id,
+          newRevision: 3,
+          at: DateTime(2026, 9, 29, 9),
+          serverStartTime: '2026-09-29T11:05:00.123Z');
+
+      final participant = await (db.select(db.participants)
+            ..where((t) => t.id.equals('tp-1')))
+          .getSingle();
+      expect(participant.assessmentStartTime, '2026-09-29T11:05:00.123Z');
+    });
+
+    test('saveEditResult sem startTime (servidor antigo) não mexe no participante',
+        () async {
+      await seedSession();
+      await seedParticipant('tp-1');
+      await (db.update(db.participants)..where((t) => t.id.equals('tp-1')))
+          .write(const ParticipantsCompanion(
+              assessmentStartTime: Value('2026-09-29T11:00:00.000Z')));
+      final a = await editRow('tp-1');
+
+      await repository.saveEditResult(a.id, newRevision: 3, at: DateTime(2026, 9, 29, 9));
+
+      final participant = await (db.select(db.participants)
+            ..where((t) => t.id.equals('tp-1')))
+          .getSingle();
+      expect(participant.assessmentStartTime, '2026-09-29T11:00:00.000Z');
     });
   });
 

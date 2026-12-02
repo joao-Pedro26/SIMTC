@@ -822,12 +822,16 @@ class AssessmentRepository {
   }
 
   /// Corpo do `POST /practical-assessments/{id}/edit` para [assessment]: a
-  /// revisão que o aparelho viu quando a edição começou e as faltas de agora,
-  /// que SUBSTITUEM as do servidor (mesma montagem de [syncPayload]).
+  /// revisão que o aparelho viu quando a edição começou, o horário (desde
+  /// 02/12/2026) e as faltas de agora, que SUBSTITUEM as do servidor (mesma
+  /// montagem de [syncPayload]).
   Future<Map<String, dynamic>> editPayload(LocalAssessment assessment) async {
     final infractionOfNote = await _infractionOfNote();
+    final endTime = assessment.endTime;
     return {
       'knownRevision': assessment.editedFromRevision,
+      'startTime': assessment.startTime.toUtc().toIso8601String(),
+      if (endTime != null) 'endTime': endTime.toUtc().toIso8601String(),
       'items': await _itemsPayload(assessment.id, infractionOfNote),
     };
   }
@@ -911,15 +915,26 @@ class AssessmentRepository {
 
   /// O servidor aceitou a edição de [localAssessmentId]: a linha volta a
   /// `synced` com a revisão nova, e deixa de ser uma edição.
+  ///
+  /// [serverStartTime] é o início que o servidor gravou, como ele o mandou: vai
+  /// para `Participants.assessmentStartTime` (texto, nunca `DateTime`), senão a
+  /// próxima reserva offline de reavaliação deste aparelho seria recusada por
+  /// "avaliação diferente da vista". Nulo (servidor antigo): não mexe.
   Future<void> saveEditResult(
     String localAssessmentId, {
     required int newRevision,
     required DateTime at,
+    String? serverStartTime,
   }) async {
     final row = await (_db.select(_db.localAssessments)
           ..where((t) => t.id.equals(localAssessmentId)))
         .getSingleOrNull();
     if (row == null) return;
+    if (serverStartTime != null) {
+      await (_db.update(_db.participants)
+            ..where((t) => t.id.equals(row.trainingParticipantId)))
+          .write(ParticipantsCompanion(assessmentStartTime: Value(serverStartTime)));
+    }
     if (row.syncStatus == LocalSyncStatus.draft) {
       // Reaberta durante o envio: o rascunho segue, agora a partir da revisão
       // que o servidor acabou de gravar.

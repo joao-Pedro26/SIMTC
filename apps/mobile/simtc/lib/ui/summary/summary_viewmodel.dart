@@ -100,7 +100,7 @@ class SummaryViewModel extends ChangeNotifier {
   /// zerando segundos e milissegundos. Não grava nada: vale só ao confirmar.
   void setStartClock(int hour, int minute) {
     final current = _startTime;
-    if (current == null || isEditing) return;
+    if (current == null) return;
     _startTime = _withClock(current, hour, minute);
     _errorMessage = null;
     _scheduleEndCheck();
@@ -110,7 +110,7 @@ class SummaryViewModel extends ChangeNotifier {
   /// Igual a [setStartClock], para o fim.
   void setEndClock(int hour, int minute) {
     final current = _endTime;
-    if (current == null || isEditing) return;
+    if (current == null) return;
     _endTime = _withClock(current, hour, minute);
     _errorMessage = null;
     _scheduleEndCheck();
@@ -163,8 +163,9 @@ class SummaryViewModel extends ChangeNotifier {
       !_confirming &&
       !_confirmed;
 
-  /// A avaliação é a correção de uma avaliação já aceita: o envio da edição não
-  /// leva horário, então a tela não deixa ajustá-lo.
+  /// A avaliação é a correção de uma avaliação já aceita. Desde 02/12/2026 o
+  /// envio da edição leva o horário, então ele se ajusta como numa avaliação
+  /// nova.
   bool get isEditing => _assessment?.editedFromRevision != null;
 
   Future<void> init() async {

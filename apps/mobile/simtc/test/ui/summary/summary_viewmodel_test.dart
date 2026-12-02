@@ -451,7 +451,7 @@ void main() {
       expect(row.endTime, DateTime(2026, 9, 30, 8, 30));
     });
 
-    test('numa edição o horário não se ajusta (o servidor não recebe horário)',
+    test('numa edição o horário se ajusta e o Confirmar o grava (02/12/2026)',
         () async {
       final draft = await draftWith({'inf-1': 'inf-1-PM'});
       await (db.update(db.localAssessments)..where((t) => t.id.equals(draft.id)))
@@ -468,7 +468,32 @@ void main() {
       vm.setEndClock(9, 0);
       vm.setStartClock(7, 0);
 
-      expect(vm.timesLabel, 'Início 08:10 · Fim 08:30');
+      expect(vm.timesLabel, 'Início 07:00 · Fim 09:00');
+      await vm.confirm();
+      final row = await (db.select(db.localAssessments)
+            ..where((t) => t.id.equals(draft.id)))
+          .getSingle();
+      expect(row.startTime, DateTime(2026, 9, 30, 7));
+      expect(row.endTime, DateTime(2026, 9, 30, 9));
+    });
+
+    test('numa edição, fim antes do início trava o Confirmar como sempre',
+        () async {
+      final draft = await draftWith({'inf-1': 'inf-1-PM'});
+      await (db.update(db.localAssessments)..where((t) => t.id.equals(draft.id)))
+          .write(LocalAssessmentsCompanion(
+        startTime: Value(DateTime(2026, 9, 30, 8, 10)),
+        endTime: Value(DateTime(2026, 9, 30, 8, 30)),
+        editedFromRevision: const Value(2),
+      ));
+      final vm = buildViewModel(now: () => DateTime(2026, 9, 30, 11));
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      vm.setEndClock(8, 0);
+
+      expect(vm.timesError, isNotNull);
+      expect(vm.canConfirm, isFalse);
     });
   });
 }

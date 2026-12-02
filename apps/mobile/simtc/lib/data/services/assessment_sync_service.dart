@@ -580,10 +580,13 @@ class AssessmentSyncService extends ChangeNotifier {
           final known = payload['knownRevision'] as int;
           final revision =
               (response.data?['revision'] as num?)?.toInt() ?? known + 1;
+          // Desde 02/12/2026; servidor antigo não manda (nulo: não mexe).
+          final startTime = response.data?['startTime'];
           await _assessments.saveEditResult(
             edit.id,
             newRevision: revision,
             at: _now(),
+            serverStartTime: startTime is String ? startTime : null,
           );
           sessions.add(edit.sessionId);
           continue;

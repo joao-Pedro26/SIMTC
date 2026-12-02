@@ -1708,10 +1708,58 @@ void main() {
       startService();
 
       await until(() async => await statusOf(a.id) == LocalSyncStatus.synced);
+      final saved = await row(a.id);
       expect(editCalls, hasLength(1));
       expect(editCalls.single.path, editPath);
-      expect(editCalls.single.body, {'knownRevision': 2, 'items': <Object?>[]});
+      expect(editCalls.single.body, {
+        'knownRevision': 2,
+        'startTime': saved.startTime.toUtc().toIso8601String(),
+        'endTime': saved.endTime!.toUtc().toIso8601String(),
+        'items': <Object?>[],
+      });
       expect(sent, isEmpty, reason: 'a edição não passa pelo /sync');
+    });
+
+    test('edição aceita com startTime na resposta: o participante guarda o texto '
+        'do servidor (02/12/2026)', () async {
+      await db.into(db.sessions).insert(SessionsCompanion.insert(
+            id: 'sess-1',
+            companyName: 'Bracell',
+            courseName: 'Direção Defensiva',
+            city: 'Itabira',
+            state: 'MG',
+            status: 'EM_ANDAMENTO',
+            cachedAt: DateTime(2026, 12, 1, 8),
+          ));
+      await db.into(db.participants).insert(ParticipantsCompanion.insert(
+            id: 'tp-1',
+            sessionId: 'sess-1',
+            name: 'Participante tp-1',
+            cpf: '042.118.***-**',
+            participationType: 'TEORICA_E_PRATICA',
+            status: 'APROVADO',
+            cachedAt: DateTime(2026, 12, 1, 8),
+          ));
+      editReplies((path, _) async => Response<Map<String, dynamic>>(
+            requestOptions: RequestOptions(path: path),
+            statusCode: 201,
+            data: {
+              'assessmentId': 'pa-1',
+              'revision': 3,
+              'score': 80,
+              'participantStatus': 'APROVADO',
+              'startTime': '2026-12-02T11:05:00.123Z',
+            },
+          ));
+      final a = await confirmedEdit('tp-1', known: 2);
+
+      startService();
+
+      await until(() async => await statusOf(a.id) == LocalSyncStatus.synced);
+      final participant = await (db.select(db.participants)
+            ..where((t) => t.id.equals('tp-1')))
+          .getSingle();
+      expect(participant.assessmentStartTime, '2026-12-02T11:05:00.123Z');
     });
 
     test('edição aceita: linha synced, revisão nova, sessão marcada para baixar de novo',
