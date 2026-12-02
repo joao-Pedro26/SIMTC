@@ -67,6 +67,7 @@ class SessionParticipant {
     required this.maskedCpf,
     required this.participationType,
     required this.status,
+    this.email,
     this.assignedConsultantId,
     this.assignedConsultantName,
     this.score,
@@ -89,6 +90,10 @@ class SessionParticipant {
   final String maskedCpf;
   final ParticipationType participationType;
   final ParticipantStatus status;
+
+  /// E-mail do cadastro, para a edição de dados do participante (ADMIN). Nulo
+  /// se não foi informado.
+  final String? email;
 
   /// Quem está com o participante agora (só faz sentido em `EM_AVALIACAO`).
   final String? assignedConsultantId;
@@ -163,6 +168,7 @@ class SessionParticipant {
       participationType:
           ParticipationType.parse(json['participationType'] as String?),
       status: ParticipantStatus.parse(json['status'] as String?),
+      email: participant['email'] as String?,
       assignedConsultantId:
           json['assignedConsultantId'] as String? ?? assigned?['id'] as String?,
       assignedConsultantName: assigned?['name'] as String?,
@@ -188,6 +194,7 @@ class SessionParticipant {
       maskedCpf: row.cpf,
       participationType: ParticipationType.parse(row.participationType),
       status: ParticipantStatus.parse(row.status),
+      email: row.email,
       assignedConsultantId: row.assignedConsultantId,
       assignedConsultantName: row.assignedConsultantName,
       score: row.score,

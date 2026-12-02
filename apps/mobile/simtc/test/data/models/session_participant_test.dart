@@ -305,4 +305,28 @@ void main() {
       }
     });
   });
+
+  test('guarda o e-mail do cadastro (JSON e linha do cache)', () {
+    final fromJson = SessionParticipant.fromJson(json(), sessionId: 'sess-1');
+    expect(fromJson.email, 'ana@exemplo.com');
+
+    final noEmail = SessionParticipant.fromJson({
+      ...json(),
+      'participant': {'id': 'p-1', 'name': 'Ana', 'cpf': '04211899001'},
+    }, sessionId: 'sess-1');
+    expect(noEmail.email, isNull);
+
+    final fromRow = SessionParticipant.fromRow(Participant(
+      id: 'tp-1',
+      sessionId: 'sess-1',
+      name: 'Ana',
+      cpf: '042.118.***-**',
+      email: 'ana@exemplo.com',
+      participationType: 'TEORICA_E_PRATICA',
+      status: 'PENDENTE',
+      cachedAt: DateTime(2026, 9, 22, 8),
+    ));
+    expect(fromRow.email, 'ana@exemplo.com');
+  });
+
 }

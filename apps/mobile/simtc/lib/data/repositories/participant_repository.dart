@@ -40,6 +40,7 @@ SessionParticipant overlayOfflineAssignment(
     maskedCpf: participant.maskedCpf,
     participationType: participant.participationType,
     status: ParticipantStatus.emAvaliacao,
+    email: participant.email,
     assignedConsultantId: assignment.consultantId,
     assignedConsultantName: assignment.consultantName,
     score: participant.score,
@@ -99,6 +100,8 @@ class ParticipantRepository {
   static const String _lookupFailed = 'Não foi possível consultar o CPF.';
   static const String _addFailed =
       'Não foi possível adicionar o participante. Tente de novo.';
+  static const String _updateFailed =
+      'Não foi possível salvar o participante. Tente de novo.';
 
   /// Participantes da sessão em ordem de nome, já com a sobreposição das
   /// reservas offline do usuário logado. A ordem de exibição (meus primeiro,
@@ -296,6 +299,7 @@ class ParticipantRepository {
                 cpf: p.maskedCpf,
                 participationType: p.participationType.wireValue,
                 status: p.status.wireValue,
+                email: Value(p.email),
                 assignedConsultantId: Value(p.assignedConsultantId),
                 assignedConsultantName: Value(p.assignedConsultantName),
                 score: Value(p.score),
@@ -691,6 +695,64 @@ class ParticipantRepository {
     return const Success<void>(null);
   }
 
+  /// Corrige nome, e-mail e CNH do participante (ADMIN,
+  /// `PATCH /participants/:id`, id da inscrição). Manda os quatro campos: o
+  /// servidor compara com o que tem; `null` limpa e-mail e CNH. Precisa de
+  /// internet, e o cache só muda depois do 200 — nunca se mostra no aparelho um
+  /// dado que o servidor não aceitou.
+  ///
+  /// `Success(true)` quando o servidor apagou certificado e relatório já
+  /// gerados (nome ou CNH mudaram): a tela avisa para gerar de novo.
+  Future<Result<bool>> updateData(
+    String participantId, {
+    required String name,
+    required String? email,
+    required String? cnhCategory,
+    required String? cnhExpiration,
+  }) async {
+    final bool documentsCleared;
+    try {
+      final response = await _api.patch<Map<String, dynamic>>(
+        '/participants/$participantId',
+        data: {
+          'name': name,
+          'email': email,
+          'cnhCategory': cnhCategory,
+          'cnhExpiration': cnhExpiration,
+        },
+      );
+      documentsCleared = response.data?['documentsCleared'] == true;
+    } on ApiException catch (error) {
+      final ownMessage = error.statusCode == 400 ||
+          error.statusCode == 404 ||
+          error.isNetworkError;
+      return Failure(error, ownMessage ? error.message : _updateFailed);
+    } catch (error) {
+      return Failure(Exception('$error'), _updateFailed);
+    }
+
+    try {
+      final row = await (_db.select(_db.participants)
+            ..where((t) => t.id.equals(participantId)))
+          .getSingleOrNull();
+      if (row != null) markSessionChanged(row.sessionId);
+      await (_db.update(_db.participants)
+            ..where((t) => t.id.equals(participantId)))
+          .write(
+        ParticipantsCompanion(
+          name: Value(name),
+          email: Value(email),
+          cnhCategory: Value(cnhCategory),
+          cnhExpiration: Value(cnhExpiration),
+        ),
+      );
+    } catch (_) {
+      // O servidor já gravou — isso é o que importa. O próximo sync da sessão
+      // corrige a linha.
+    }
+    return Success(documentsCleared);
+  }
+
   /// Consulta de CPF de "Adicionar participante" (Fase 6A,
   /// `POST /training-sessions/:id/participants/lookup`, só ADMIN): diz se o
   /// CPF já tem cadastro — com nome e e-mail, para a tela preencher — e se já
@@ -765,6 +827,7 @@ class ParticipantRepository {
         maskedCpf: parsed.maskedCpf,
         participationType: parsed.participationType,
         status: parsed.status,
+        email: parsed.email ?? (email != null && email.isNotEmpty ? email : null),
         assignedConsultantId: parsed.assignedConsultantId,
         assignedConsultantName: parsed.assignedConsultantName,
         score: parsed.score,
@@ -812,6 +875,7 @@ class ParticipantRepository {
               cpf: added.maskedCpf,
               participationType: added.participationType.wireValue,
               status: added.status.wireValue,
+              email: Value(added.email),
               cachedAt: _now(),
               cnhCategory: Value(added.cnhCategory),
               cnhExpiration: Value(added.cnhExpiration),

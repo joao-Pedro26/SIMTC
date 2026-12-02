@@ -2107,4 +2107,138 @@ void main() {
       expect(await db.select(db.participants).get(), isEmpty);
     });
   });
+
+  group('updateData (edição de dados do participante, 01/12/2026)', () {
+    const path = '/participants/tp-1';
+
+    Future<void> seed() async {
+      await seedSession();
+      await db.into(db.participants).insert(
+            ParticipantsCompanion.insert(
+              id: 'tp-1',
+              sessionId: 'sess-1',
+              name: 'Ana',
+              cpf: '042.118.***-**',
+              participationType: 'TEORICA_E_PRATICA',
+              status: 'PENDENTE',
+              email: const Value('ana@x.com'),
+              cnhCategory: const Value('B'),
+              cnhExpiration: const Value('2026-01-10'),
+              cachedAt: DateTime(2026, 9, 22, 8),
+            ),
+          );
+    }
+
+    void answer(Map<String, dynamic>? body) {
+      when(() => api.patch<Map<String, dynamic>>(path, data: any(named: 'data')))
+          .thenAnswer((_) async => Response<Map<String, dynamic>>(
+                requestOptions: RequestOptions(path: path),
+                statusCode: 200,
+                data: body,
+              ));
+    }
+
+    void failWith(Object error) {
+      when(() => api.patch<Map<String, dynamic>>(path, data: any(named: 'data')))
+          .thenThrow(error);
+    }
+
+    Future<Result<bool>> update({
+      String name = 'Ana Paula',
+      String? email = 'nova@x.com',
+      String? cnhCategory = 'AB',
+      String? cnhExpiration = '2027-03-12',
+    }) {
+      return repository.updateData(
+        'tp-1',
+        name: name,
+        email: email,
+        cnhCategory: cnhCategory,
+        cnhExpiration: cnhExpiration,
+      );
+    }
+
+    test('manda os quatro campos e só depois do 200 muda o cache', () async {
+      await seed();
+      answer({'id': 'tp-1', 'documentsCleared': true});
+
+      final result = await update();
+
+      expect(result.dataOrNull, isTrue);
+      final sent = verify(() => api.patch<Map<String, dynamic>>(path,
+          data: captureAny(named: 'data'))).captured.single;
+      expect(sent, {
+        'name': 'Ana Paula',
+        'email': 'nova@x.com',
+        'cnhCategory': 'AB',
+        'cnhExpiration': '2027-03-12',
+      });
+      final row = await db.select(db.participants).getSingle();
+      expect(row.name, 'Ana Paula');
+      expect(row.email, 'nova@x.com');
+      expect(row.cnhCategory, 'AB');
+      expect(row.cnhExpiration, '2027-03-12');
+    });
+
+    test('e-mail e CNH vazios vão como null (limpam) e limpam o cache', () async {
+      await seed();
+      answer({'id': 'tp-1', 'documentsCleared': false});
+
+      final result =
+          await update(email: null, cnhCategory: null, cnhExpiration: null);
+
+      expect(result.dataOrNull, isFalse);
+      final sent = verify(() => api.patch<Map<String, dynamic>>(path,
+          data: captureAny(named: 'data'))).captured.single as Map;
+      expect(sent['email'], isNull);
+      expect(sent.containsKey('email'), isTrue);
+      expect(sent['cnhCategory'], isNull);
+      expect(sent['cnhExpiration'], isNull);
+      final row = await db.select(db.participants).getSingle();
+      expect(row.email, isNull);
+      expect(row.cnhCategory, isNull);
+      expect(row.cnhExpiration, isNull);
+    });
+
+    test('resposta sem documentsCleared vale false', () async {
+      await seed();
+      answer({'id': 'tp-1'});
+
+      expect((await update()).dataOrNull, isFalse);
+    });
+
+    test('sem rede: Failure com a mensagem de conexão e cache intocado', () async {
+      await seed();
+      failWith(const ApiException(message: 'sem rede', isNetworkError: true));
+
+      final result = await update();
+
+      expect(result, isA<Failure<bool>>());
+      expect((result as Failure<bool>).message, 'sem rede');
+      final row = await db.select(db.participants).getSingle();
+      expect(row.name, 'Ana');
+      expect(row.cnhExpiration, '2026-01-10');
+    });
+
+    test('400 e 404: mostra a mensagem do servidor', () async {
+      await seed();
+      failWith(const ApiException(message: 'E-mail inválido', statusCode: 400));
+      expect(((await update()) as Failure<bool>).message, 'E-mail inválido');
+
+      failWith(const ApiException(message: 'Participante não encontrado', statusCode: 404));
+      expect(((await update()) as Failure<bool>).message, 'Participante não encontrado');
+    });
+
+    test('outro erro: mensagem genérica, cache intocado', () async {
+      await seed();
+      failWith(const ApiException(message: 'boom', statusCode: 500));
+
+      final result = await update();
+
+      expect((result as Failure<bool>).message,
+          'Não foi possível salvar o participante. Tente de novo.');
+      expect((await db.select(db.participants).getSingle()).name, 'Ana');
+    });
+  });
+
 }
