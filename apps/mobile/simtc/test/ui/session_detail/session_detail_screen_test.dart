@@ -1406,8 +1406,8 @@ void main() {
       final pendingName = tester.getRect(find.text('Carlos Eduardo Nunes'));
       final assign = tester.getRect(find.byKey(const ValueKey('atribuir-2')));
       expect(pendingName.left - pending.left, 20);
-      // 0,8 do traço de cima mais os 15 do recuo.
-      expect(pendingName.top - pending.top, closeTo(15.8, 0.01));
+      // 0,8 do traço de cima mais os 19 do recuo (4 a mais que embaixo).
+      expect(pendingName.top - pending.top, closeTo(19.8, 0.01));
       expect(assign.left - pending.left, 20);
       expect(pending.right - assign.right, 20);
       expect(pending.bottom - assign.bottom, 15);

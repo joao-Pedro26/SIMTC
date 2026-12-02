@@ -1026,7 +1026,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         icon: Icon(
           AppIcons.more,
           size: 20,
-          color: enabled ? AppColors.text : AppColors.textMuted,
+          color: enabled ? AppColors.text3 : AppColors.textMuted,
         ),
         onSelected: (action) => switch (action) {
           _RowAction.unassign => _confirmUnassign(participant),

@@ -75,7 +75,11 @@ class ParticipantRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: _withMenu(Container(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg - 1),
+          // Em cima, 4 a mais que embaixo: o ⋮ do ADMIN pousa nessa faixa.
+          padding: const EdgeInsets.only(
+            top: AppSpacing.lg + 3,
+            bottom: AppSpacing.lg - 1,
+          ),
           decoration: BoxDecoration(
             border: Border(top: BorderSide(color: accentColor, width: 0.8)),
           ),
