@@ -1,4 +1,4 @@
-import { Injectable, ConflictException, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, ConflictException, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { StorageService } from '../storage/storage.service';
@@ -7,6 +7,7 @@ import { RegisterParticipantPublicDto, SignatureAction, SignaturePreviewResponse
 import { AddParticipantDto, ParticipationType } from './dto/add-participant.dto';
 import { SignatureLookupDto } from './dto/signature-lookup.dto';
 import { UpdateParticipantTypeDto } from './dto/update-participant-type.dto';
+import { UpdateParticipantDataDto } from './dto/update-participant-data.dto';
 import { deleteOrphanedParticipants } from './participant-cleanup.util';
 import { buildParticipantUpdateData } from './participant-data.util';
 import { assertValidSignaturePng } from './png-signature.util';
@@ -21,6 +22,8 @@ const SIGNATURE_PREVIEW_TTL_SECONDS = 120;
 
 @Injectable()
 export class ParticipantsService {
+  private readonly logger = new Logger(ParticipantsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly email: EmailService,
@@ -486,6 +489,85 @@ export class ParticipantsService {
       include: { participant: true },
     });
     return withPublicParticipant(updated);
+  }
+
+  /**
+   * Correção dos dados do cadastro pelo admin (nome, e-mail, categoria e
+   * validade da CNH), a partir da inscrição (`TrainingParticipant.id`). O
+   * `Participant` é um só por CPF: a correção vale para todos os treinamentos
+   * dele. O CPF não muda.
+   *
+   * Nome, categoria ou validade de fato diferentes dos gravados deixam errado o
+   * que já foi gerado: apaga o certificado e o relatório **desta inscrição**
+   * (os de outros treinamentos ficam, são o registro do que valia na época).
+   * Só o e-mail mudar não apaga nada. Os arquivos saem do Storage depois do
+   * commit, em melhor esforço.
+   */
+  async updateParticipantData(trainingParticipantId: string, dto: UpdateParticipantDataDto) {
+    const record = await this.prisma.trainingParticipant.findUnique({
+      where: { id: trainingParticipantId },
+      include: {
+        participant: true,
+        certificate: { select: { id: true, pdfUrl: true } },
+        assessment: { select: { id: true, reportPdfUrl: true } },
+      },
+    });
+    if (!record) throw new NotFoundException('Participante não encontrado');
+
+    const data: {
+      name?: string;
+      email?: string | null;
+      cnhCategory?: string | null;
+      cnhExpiration?: Date | null;
+    } = {};
+    if (dto.name !== undefined) data.name = dto.name.trim();
+    if (dto.email !== undefined) data.email = dto.email;
+    if (dto.cnhCategory !== undefined) data.cnhCategory = dto.cnhCategory;
+    if (dto.cnhExpiration !== undefined) {
+      data.cnhExpiration = dto.cnhExpiration === null ? null : new Date(dto.cnhExpiration);
+    }
+    if (Object.keys(data).length === 0) {
+      throw new BadRequestException('Nenhum dado para atualizar');
+    }
+
+    const current = record.participant;
+    const day = (value: Date | null | undefined) => (value ? value.toISOString().slice(0, 10) : null);
+    const printedDataChanged =
+      (data.name !== undefined && data.name !== current.name) ||
+      (data.cnhCategory !== undefined && data.cnhCategory !== current.cnhCategory) ||
+      (data.cnhExpiration !== undefined && day(data.cnhExpiration) !== day(current.cnhExpiration));
+
+    const certificatePath = record.certificate?.pdfUrl?.split('/certificates/')[1];
+    const reportPath = record.assessment?.reportPdfUrl?.split('/reports/')[1];
+    const hasDocuments = !!record.certificate || !!record.assessment?.reportPdfUrl;
+    const clearDocuments = printedDataChanged && hasDocuments;
+
+    const participant = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.participant.update({ where: { id: current.id }, data });
+      if (clearDocuments) {
+        await tx.certificate.deleteMany({ where: { trainingParticipantId: record.id } });
+        await tx.practicalAssessment.updateMany({
+          where: { trainingParticipantId: record.id },
+          data: { reportPdfUrl: null, reportGeneratedAt: null },
+        });
+      }
+      return updated;
+    });
+
+    if (clearDocuments) {
+      for (const [bucket, path] of [
+        ['certificates', certificatePath],
+        ['reports', reportPath],
+      ] as const) {
+        if (path) {
+          await this.storage.delete(bucket, path).catch((error: unknown) => {
+            this.logger.warn(`Não foi possível apagar ${bucket}/${path}: ${String(error)}`);
+          });
+        }
+      }
+    }
+
+    return { ...withPublicParticipant({ ...record, participant }), documentsCleared: clearDocuments };
   }
 
   /**

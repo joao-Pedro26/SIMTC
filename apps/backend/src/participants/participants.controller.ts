@@ -9,6 +9,7 @@ import { AddParticipantDto } from './dto/add-participant.dto';
 import { ImportParticipantsBodyDto } from './dto/import-participants.dto';
 import { LookupParticipantDto } from './dto/lookup-participant.dto';
 import { UpdateParticipantTypeDto } from './dto/update-participant-type.dto';
+import { UpdateParticipantDataDto } from './dto/update-participant-data.dto';
 import { ParticipantImportService } from './import/participant-import.service';
 import { buildParticipantImportTemplate } from './import/participant-import.template';
 import { Roles } from 'src/auth/decorators/roles.decorator';
@@ -130,6 +131,18 @@ export class ParticipantsController {
     @Body() dto: UpdateParticipantTypeDto,
   ) {
     return this.service.updateParticipationType(participantId, dto);
+  }
+
+  @Patch('participants/:participantId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Admin corrige nome, e-mail e CNH do participante (apaga certificado e relatório já gerados se nome ou CNH mudarem)' })
+  updateParticipantData(
+    @Param('participantId') participantId: string,
+    @Body() dto: UpdateParticipantDataDto,
+  ) {
+    return this.service.updateParticipantData(participantId, dto);
   }
 
   @Delete('participants/:participantId/signature')

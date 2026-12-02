@@ -12,6 +12,7 @@ import { EmailService } from 'src/email/email.service';
 import { StorageService } from 'src/storage/storage.service';
 import { ParticipantsController } from 'src/participants/participants.controller';
 import { AddParticipantDto } from 'src/participants/dto/add-participant.dto';
+import { UpdateParticipantDataDto } from 'src/participants/dto/update-participant-data.dto';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
@@ -21,6 +22,8 @@ const mockPrisma = {
   trainingSession: { findUniqueOrThrow: jest.fn(), findUnique: jest.fn() },
   participant: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn() },
   trainingParticipant: { findUnique: jest.fn(), create: jest.fn(), findMany: jest.fn(), update: jest.fn(), delete: jest.fn() },
+  certificate: { deleteMany: jest.fn() },
+  practicalAssessment: { updateMany: jest.fn() },
   // A transação interativa roda com o próprio mock no papel do `tx`.
   $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(mockPrisma)),
 };
@@ -686,6 +689,173 @@ describe('ParticipantsService', () => {
     });
 
     it('passa pelo JwtAuthGuard e, depois dele, pelo RolesGuard', () => {
+      expect(reflector.get(GUARDS_METADATA, handler)).toEqual([JwtAuthGuard, RolesGuard]);
+    });
+  });
+
+
+  // ─── updateParticipantData ───────────────────────────────────────────────
+
+  describe('updateParticipantData', () => {
+    const CERT_URL = 'https://s.supabase.co/storage/v1/object/public/certificates/tp1/a.pdf';
+    const REPORT_URL = 'https://s.supabase.co/storage/v1/object/public/reports/pa1/r.pdf';
+
+    const stored = {
+      id: 'part-1',
+      name: 'Ana',
+      cpf: '04211800000',
+      email: 'ana@x.com',
+      cnhCategory: 'B',
+      cnhExpiration: new Date('2026-01-10T00:00:00.000Z'),
+      signaturePath: 'participants/part-1/1.png',
+      signatureUpdatedAt: new Date(),
+    };
+    const record = (over: Record<string, unknown> = {}) => ({
+      id: 'tp1',
+      participant: stored,
+      certificate: { id: 'c1', pdfUrl: CERT_URL },
+      assessment: { id: 'pa1', reportPdfUrl: REPORT_URL },
+      ...over,
+    });
+
+    beforeEach(() => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue(record());
+      mockPrisma.participant.update.mockImplementation(({ data }: any) =>
+        Promise.resolve({ ...stored, ...data }),
+      );
+      mockPrisma.certificate.deleteMany.mockResolvedValue({ count: 1 });
+      mockPrisma.practicalAssessment.updateMany.mockResolvedValue({ count: 1 });
+    });
+
+    it('muda nome, categoria e validade e apaga certificado e relatório do participante deste treinamento', async () => {
+      const result = (await service.updateParticipantData('tp1', {
+        name: 'Ana Paula',
+        cnhExpiration: '2027-03-12',
+      } as any)) as any;
+
+      expect(mockPrisma.participant.update).toHaveBeenCalledWith({
+        where: { id: 'part-1' },
+        data: { name: 'Ana Paula', cnhExpiration: new Date('2027-03-12') },
+      });
+      expect(mockPrisma.certificate.deleteMany).toHaveBeenCalledWith({ where: { trainingParticipantId: 'tp1' } });
+      expect(mockPrisma.practicalAssessment.updateMany).toHaveBeenCalledWith({
+        where: { trainingParticipantId: 'tp1' },
+        data: { reportPdfUrl: null, reportGeneratedAt: null },
+      });
+      expect(mockStorage.delete).toHaveBeenCalledWith('certificates', 'tp1/a.pdf');
+      expect(mockStorage.delete).toHaveBeenCalledWith('reports', 'pa1/r.pdf');
+      const tx = mockPrisma.$transaction.mock.invocationCallOrder[0];
+      expect(tx).toBeLessThan(mockStorage.delete.mock.invocationCallOrder[0]);
+      expect(result.documentsCleared).toBe(true);
+      expect(result.participant.name).toBe('Ana Paula');
+      expect(result.participant.signaturePath).toBeUndefined();
+      expect(result.participant.hasSignature).toBe(true);
+    });
+
+    it('só o e-mail mudou: não apaga documento nenhum', async () => {
+      const result = (await service.updateParticipantData('tp1', { email: 'nova@x.com' } as any)) as any;
+
+      expect(mockPrisma.participant.update).toHaveBeenCalledWith({
+        where: { id: 'part-1' },
+        data: { email: 'nova@x.com' },
+      });
+      expect(mockPrisma.certificate.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.practicalAssessment.updateMany).not.toHaveBeenCalled();
+      expect(mockStorage.delete).not.toHaveBeenCalled();
+      expect(result.documentsCleared).toBe(false);
+    });
+
+    it('valores iguais aos gravados contam como "não mudou"', async () => {
+      const result = (await service.updateParticipantData('tp1', {
+        name: '  Ana ',
+        cnhCategory: 'B',
+        cnhExpiration: '2026-01-10',
+      } as any)) as any;
+
+      expect(mockPrisma.certificate.deleteMany).not.toHaveBeenCalled();
+      expect(mockStorage.delete).not.toHaveBeenCalled();
+      expect(result.documentsCleared).toBe(false);
+    });
+
+    it('null limpa e-mail e CNH; campo ausente não aparece no update', async () => {
+      await service.updateParticipantData('tp1', {
+        email: null,
+        cnhCategory: null,
+        cnhExpiration: null,
+      } as any);
+
+      expect(mockPrisma.participant.update).toHaveBeenCalledWith({
+        where: { id: 'part-1' },
+        data: { email: null, cnhCategory: null, cnhExpiration: null },
+      });
+    });
+
+    it('sem documentos gerados: documentsCleared é false mesmo mudando o nome', async () => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue(
+        record({ certificate: null, assessment: { id: 'pa1', reportPdfUrl: null } }),
+      );
+
+      const result = (await service.updateParticipantData('tp1', { name: 'Ana Paula' } as any)) as any;
+
+      expect(result.documentsCleared).toBe(false);
+      expect(mockStorage.delete).not.toHaveBeenCalled();
+    });
+
+    it('falha ao apagar o arquivo não desfaz a edição nem propaga o erro', async () => {
+      mockStorage.delete.mockRejectedValue(new Error('storage fora do ar'));
+
+      const result = (await service.updateParticipantData('tp1', { name: 'Ana Paula' } as any)) as any;
+
+      expect(result.documentsCleared).toBe(true);
+    });
+
+    it('404 quando o participante não existe', async () => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue(null);
+
+      await expect(service.updateParticipantData('x', { name: 'A' } as any)).rejects.toThrow(NotFoundException);
+      expect(mockPrisma.participant.update).not.toHaveBeenCalled();
+    });
+
+    it('400 para corpo sem nenhum campo', async () => {
+      await expect(service.updateParticipantData('tp1', {} as any)).rejects.toThrow(BadRequestException);
+      expect(mockPrisma.participant.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('UpdateParticipantDataDto', () => {
+    async function errorsOf(body: Record<string, unknown>) {
+      return validate(plainToInstance(UpdateParticipantDataDto, body));
+    }
+
+    it.each([
+      [{ name: '' }, false],
+      [{ name: '   ' }, false],
+      [{ name: null }, false],
+      [{ name: 'Ana Paula' }, true],
+      [{ email: 'x' }, false],
+      [{ email: null }, true],
+      [{ email: 'a@b.com' }, true],
+      [{ cnhCategory: 'Z' }, false],
+      [{ cnhCategory: null }, true],
+      [{ cnhCategory: 'AE' }, true],
+      [{ cnhExpiration: '2026-02-30' }, false],
+      [{ cnhExpiration: '0200-01-01' }, false],
+      [{ cnhExpiration: '12/03/2027' }, false],
+      [{ cnhExpiration: null }, true],
+      [{ cnhExpiration: '2027-03-12' }, true],
+      [{}, true],
+    ])('%j é válido? %s', async (body, valid) => {
+      const errors = await errorsOf(body);
+      expect(errors.length === 0).toBe(valid);
+    });
+  });
+
+  describe('ParticipantsController.updateParticipantData: quem pode editar', () => {
+    const handler = ParticipantsController.prototype.updateParticipantData;
+    const reflector = new Reflector();
+
+    it('exige o papel ADMIN, depois do JwtAuthGuard e do RolesGuard', () => {
+      expect(reflector.get<UserRole[]>(ROLES_KEY, handler)).toEqual([UserRole.ADMIN]);
       expect(reflector.get(GUARDS_METADATA, handler)).toEqual([JwtAuthGuard, RolesGuard]);
     });
   });
