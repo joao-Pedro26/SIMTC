@@ -74,11 +74,7 @@ class StatusChip extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: tone.ink),
           const SizedBox(width: AppSpacing.xs + 1),
-          // Flexible: com a largura limitada pela tela, o rótulo longo quebra
-          // em vez de estourar.
-          Flexible(
-            child: Text(label, style: AppTypography.chipLabel.copyWith(color: tone.ink)),
-          ),
+          Text(label, style: AppTypography.chipLabel.copyWith(color: tone.ink)),
         ],
       ),
     );

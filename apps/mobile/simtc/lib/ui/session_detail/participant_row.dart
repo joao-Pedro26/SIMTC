@@ -108,29 +108,16 @@ class ParticipantRow extends StatelessWidget {
     );
   }
 
-  /// A fatia da largura da linha que o chip pode ocupar antes de quebrar.
-  static const double _chipMaxShare = 0.55;
-
-  /// A fatia da largura da linha que o chip pode ocupar antes de quebrar.
-  static const double _chipMaxShare = 0.55;
-
   Widget _buildHeader() {
     return Padding(
       padding: EdgeInsets.only(left: horizontalInset, right: _headerRight),
-      child: LayoutBuilder(
-        builder: (context, constraints) => Row(
-          children: [
-            Expanded(child: _buildIdentity()),
-            const SizedBox(width: AppSpacing.md),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: constraints.maxWidth * _chipMaxShare,
-              ),
-              child: chip,
-            ),
-            ..._trailing,
-          ],
-        ),
+      child: Row(
+        children: [
+          Expanded(child: _buildIdentity()),
+          const SizedBox(width: AppSpacing.md),
+          chip,
+          ..._trailing,
+        ],
       ),
     );
   }
