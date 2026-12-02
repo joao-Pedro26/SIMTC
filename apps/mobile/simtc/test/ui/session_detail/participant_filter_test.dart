@@ -149,14 +149,14 @@ void main() {
       final minha = p('1', status: ParticipantStatus.emAvaliacao, assignedTo: eu, score: 62);
       final deOutro = p('2', status: ParticipantStatus.emAvaliacao, assignedTo: 'c-2', score: 62);
 
-      expect(chipLabelFor(minha, ParticipantSituation.mine), 'Reavaliando · você');
+      expect(chipLabelFor(minha, ParticipantSituation.mine), 'Reavaliando');
       expect(blockedNoteFor(deOutro, ParticipantSituation.other),
           'Em reavaliação com outro consultor.');
       expect(chipLabelFor(p('3', status: ParticipantStatus.emAvaliacao, assignedTo: eu),
-          ParticipantSituation.mine), 'Avaliando · você');
+          ParticipantSituation.mine), 'Avaliando');
     });
 
-    test('reserva ainda sem internet: o chip diz que aguarda a conexão', () {
+    test('reserva ainda sem internet: o chip é o mesmo, sem texto a mais', () {
       final nova = p('1',
           status: ParticipantStatus.emAvaliacao, assignedTo: eu, offlinePending: true);
       final reavaliacao = p('2',
@@ -166,9 +166,9 @@ void main() {
           offlinePending: true);
 
       expect(chipLabelFor(nova, ParticipantSituation.mine),
-          'Avaliando · você · aguardando internet');
+          'Avaliando');
       expect(chipLabelFor(reavaliacao, ParticipantSituation.mine),
-          'Reavaliando · você · aguardando internet');
+          'Reavaliando');
     });
 
     test('o score é arredondado como no painel web', () {

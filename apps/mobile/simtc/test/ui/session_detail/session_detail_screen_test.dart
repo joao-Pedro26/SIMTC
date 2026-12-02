@@ -347,7 +347,7 @@ void main() {
       participant('6', 'Simone Barbosa', type: ParticipationType.somenteTeorica),
     ]);
 
-    expect(find.text('Avaliando · você'), findsOneWidget);
+    expect(find.text('Avaliando'), findsOneWidget);
     expect(find.text('Pendente'), findsOneWidget);
     expect(find.text('Rafael Lima'), findsOneWidget);
     expect(find.text('Em avaliação com outro consultor.'), findsOneWidget);
@@ -450,8 +450,8 @@ void main() {
     expect(find.text('Atribuir a mim'), findsNothing);
   });
 
-  testWidgets('reserva aguardando internet: chip "Avaliando · você · aguardando '
-      'internet" e "Reavaliando · …" com nota anterior', (tester) async {
+  testWidgets('reserva aguardando internet: chip "Avaliando", e '
+      '"Reavaliando" com nota anterior', (tester) async {
     await show(tester, withParticipants: [
       participant('1', 'Ana Paula Ribeiro',
           status: ParticipantStatus.emAvaliacao,
@@ -464,8 +464,8 @@ void main() {
           offlinePending: true),
     ]);
 
-    expect(find.text('Avaliando · você · aguardando internet'), findsOneWidget);
-    expect(find.text('Reavaliando · você · aguardando internet'), findsOneWidget);
+    expect(find.text('Avaliando'), findsOneWidget);
+    expect(find.text('Reavaliando'), findsOneWidget);
   });
 
   testWidgets(
@@ -876,7 +876,7 @@ void main() {
         withLocal: [local('1', LocalSyncStatus.draft, startTime: start)],
       );
 
-      expect(find.text('Avaliando · você'), findsOneWidget);
+      expect(find.text('Avaliando'), findsOneWidget);
       expect(find.text(startedLabel(start, DateTime.now())), findsOneWidget);
       expect(row(tester).onTap, isNotNull, reason: 'o rascunho abre o checklist');
     });
@@ -892,7 +892,7 @@ void main() {
 
       expect(find.text('Na fila'), findsOneWidget);
       expect(find.text('86,7% · aguardando envio'), findsOneWidget);
-      expect(find.text('Avaliando · você'), findsNothing);
+      expect(find.text('Avaliando'), findsNothing);
       expect(row(tester).onTap, isNotNull, reason: 'abre o Resultado');
     });
 
@@ -938,7 +938,7 @@ void main() {
 
       expect(find.text('Enviada'), findsOneWidget);
       expect(find.text('86,7% · enviada às 08:12'), findsOneWidget);
-      expect(find.text('Avaliando · você'), findsNothing);
+      expect(find.text('Avaliando'), findsNothing);
       expect(row(tester).onTap, isNotNull, reason: 'abre o Resultado');
     });
   });

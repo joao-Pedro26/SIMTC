@@ -152,13 +152,9 @@ String chipLabelFor(
   return switch (situation) {
     ParticipantSituation.theoryOnly => 'Somente teórica',
     ParticipantSituation.pending => 'Pendente',
-    ParticipantSituation.mine => [
-        participant.hasPreviousAssessment
-            ? 'Reavaliando · você'
-            : 'Avaliando · você',
-        // Reserva feita sem internet, ainda não confirmada pelo servidor.
-        if (participant.offlinePending) 'aguardando internet',
-      ].join(' · '),
+    ParticipantSituation.mine => participant.hasPreviousAssessment
+        ? 'Reavaliando'
+        : 'Avaliando',
     ParticipantSituation.other =>
       _shortName(participant.assignedConsultantName ?? '').isEmpty
           ? 'Outro consultor'

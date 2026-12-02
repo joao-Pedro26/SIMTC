@@ -332,7 +332,7 @@ class ParticipantRepository {
   ///
   /// Tenta online primeiro: a reserva é o que impede dois consultores de
   /// avaliarem a mesma pessoa. Com sucesso, a linha local muda na hora — a
-  /// tela não espera o re-sync para mostrar "Avaliando · você".
+  /// tela não espera o re-sync para mostrar "Avaliando".
   ///
   /// Só um erro de **rede** (inclui timeout) pode virar reserva offline
   /// ([AssignOutcome.pendingOffline]), e só pelas condições de
