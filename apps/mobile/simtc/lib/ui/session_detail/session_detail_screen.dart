@@ -1014,14 +1014,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         canUnassign && _adminActionsEnabled(isOffline) && unassigning == null;
     final editEnabled = !isOffline && unassigning == null;
     final enabled = unassignEnabled || editEnabled;
-    return SizedBox.square(
-      dimension: AppSpacing.touchTarget,
+    return SizedBox(
+      width: AppSpacing.touchTarget,
+      height: 36,
       child: PopupMenuButton<_RowAction>(
         key: ValueKey('menu-${participant.id}'),
         tooltip: 'Mais opções',
         enabled: enabled,
+        padding: EdgeInsets.zero,
+        iconSize: 20,
         icon: Icon(
           AppIcons.more,
+          size: 20,
           color: enabled ? AppColors.text : AppColors.textMuted,
         ),
         onSelected: (action) => switch (action) {

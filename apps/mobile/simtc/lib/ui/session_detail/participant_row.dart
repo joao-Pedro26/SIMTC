@@ -114,9 +114,12 @@ class ParticipantRow extends StatelessWidget {
         right: menu == null ? horizontalInset : horizontalInset - AppSpacing.md,
       ),
       child: LayoutBuilder(
-        builder: (context, constraints) => Row(
+        builder: (context, constraints) => _wrapForChevron(Row(
+          crossAxisAlignment: menu != null && onTap != null
+              ? CrossAxisAlignment.stretch
+              : CrossAxisAlignment.center,
           children: [
-            Expanded(child: _buildIdentity()),
+            Expanded(child: Align(alignment: Alignment.centerLeft, child: _buildIdentity())),
             const SizedBox(width: AppSpacing.md),
             // Um chip longo ("Avaliando · você · aguardando internet") quebra
             // em duas linhas em vez de empurrar o nome e estourar a linha.
@@ -124,7 +127,7 @@ class ParticipantRow extends StatelessWidget {
               constraints: BoxConstraints(
                 maxWidth: constraints.maxWidth * _chipMaxShare,
               ),
-              child: chip,
+              child: Center(child: chip),
             ),
             if (menu != null && onTap != null)
               _buildMenuOverChevron()
@@ -135,21 +138,28 @@ class ParticipantRow extends StatelessWidget {
               const Icon(AppIcons.chevronRight, size: 24, color: AppColors.text3),
             ],
           ],
-        ),
+        )),
       ),
     );
   }
 
-  /// O ⋮ do ADMIN logo acima da seta (01/12/2026): a linha continua abrindo o
-  /// que abria, e o menu fica à vista em toda linha. A seta, de 24, fica
-  /// centrada no alvo de 48 do ⋮.
+  /// Com o ⋮ acima da seta, a linha estica até a altura do cabeçalho para a
+  /// seta ficar no meio dele.
+  Widget _wrapForChevron(Widget row) =>
+      menu != null && onTap != null ? IntrinsicHeight(child: row) : row;
+
+  /// O ⋮ do ADMIN no alto, acima da seta (01/12/2026): a seta fica centrada na
+  /// altura do cabeçalho e o ⋮ (menor) encosta no topo.
   Widget _buildMenuOverChevron() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        menu!,
-        const Icon(AppIcons.chevronRight, size: 24, color: AppColors.text3),
-      ],
+    return SizedBox(
+      width: AppSpacing.touchTarget,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          const Icon(AppIcons.chevronRight, size: 24, color: AppColors.text3),
+          Align(alignment: Alignment.topCenter, child: menu!),
+        ],
+      ),
     );
   }
 

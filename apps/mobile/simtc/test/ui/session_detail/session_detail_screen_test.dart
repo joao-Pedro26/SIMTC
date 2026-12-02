@@ -1286,14 +1286,14 @@ void main() {
       final target = tester.getRect(
         find.ancestor(of: menuOf('3'), matching: find.byType(SizedBox)).first,
       );
-      expect(target.size, const Size(48, 48));
+      expect(target.size, const Size(48, 36));
       // A tela de teste tem 420 de largura; a margem da lista é de 20.
       expect(
         tester.getRect(find.descendant(
           of: find.byKey(const ValueKey('participante-3')),
           matching: find.byIcon(AppIcons.more),
         )).right,
-        420 - 20,
+        420 - 20 - 2,
       );
       // A nota de baixo continua na margem de sempre.
       final row = tester.getRect(find.byKey(const ValueKey('participante-3')));
@@ -1359,6 +1359,27 @@ void main() {
 
       expect(dots.bottom, lessThanOrEqualTo(arrow.top + 0.01));
       expect(dots.center.dx, closeTo(arrow.center.dx, 0.5));
+    });
+
+    testWidgets('a seta fica no meio da linha e o ⋮, menor, acima dela sem encostar',
+        (tester) async {
+      await show(tester, withParticipants: [
+        participant('4', 'Juliana Freitas Costa',
+            status: ParticipantStatus.aprovado, score: 86.4),
+      ]);
+
+      final row = find.byKey(const ValueKey('participante-4'));
+      final dots = tester.getRect(find.descendant(of: row, matching: find.byIcon(AppIcons.more)));
+      final arrow =
+          tester.getRect(find.descendant(of: row, matching: find.byIcon(AppIcons.chevronRight)));
+      final name = tester.getRect(find.text('Juliana Freitas Costa'));
+      final chip = tester.getRect(find.text('Aprovado · 86%'));
+
+      expect(dots.width, closeTo(20, 0.5));
+      expect(dots.bottom, lessThanOrEqualTo(arrow.top));
+      // A seta na altura do chip, que está no meio do cabeçalho.
+      expect(arrow.center.dy, closeTo(chip.center.dy, 1));
+      expect(name.top, lessThan(arrow.center.dy));
     });
 
     testWidgets('sem conexão, o menu inteiro fica apagado (Editar também precisa de internet)',
@@ -1627,8 +1648,9 @@ void main() {
       await tester.pump();
 
       expect(tester.takeException(), isNull);
-      expect(tester.getSize(menuOf('3')).height, 48);
-      expect(tester.getRect(find.byIcon(AppIcons.more)).right, 360 - 20);
+      expect(tester.getSize(menuOf('3')).height, 36);
+      // O ícone (20) fica centrado no alvo de 48, 14 para dentro da margem.
+      expect(tester.getRect(find.byIcon(AppIcons.more)).right, 360 - 20 - 2);
     });
   });
 
@@ -2083,7 +2105,7 @@ void main() {
 
       // O ícone do ⋮ (24) fica na margem; o "adicionar" (22) tem o alvo
       // de 48 na mesma posição, como no celular.
-      expect(tester.getRect(find.byIcon(AppIcons.more)).right, 800 - 24);
+      expect(tester.getRect(find.byIcon(AppIcons.more)).right, 800 - 24 - 2);
       expect(
         tester.getRect(find.byTooltip('Adicionar participante')).right,
         800 - 12,
