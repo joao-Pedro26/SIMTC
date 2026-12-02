@@ -320,7 +320,8 @@ class AssessmentRepository {
           if (remoteId != null &&
               revision != null &&
               participant?.assessmentId == remoteId &&
-              participant?.assessmentRevision == revision) {
+              participant?.assessmentRevision == revision &&
+              _sameTimesAsCache(existing, participant!)) {
             await (_db.update(_db.localAssessments)
                   ..where((t) => t.id.equals(existing.id)))
                 .write(LocalAssessmentsCompanion(
@@ -345,6 +346,20 @@ class AssessmentRepository {
       sessionId: sessionId,
       participantName: participantName,
     );
+  }
+
+  /// O horário da linha local bate com o do cache (início e fim, ao segundo: o
+  /// drift guarda `DateTime` em segundos)? Antes de 02/12/2026 o "Corrigir
+  /// horário" da web não subia a revisão, então revisão igual não basta: a
+  /// edição leva o horário, e uma linha velha desfaria a correção. Cache sem
+  /// horário não confirma nada: baixa de novo.
+  static bool _sameTimesAsCache(LocalAssessment local, Participant cached) {
+    final cachedStart = DateTime.tryParse(cached.assessmentStartTime ?? '');
+    final cachedEnd = cached.assessedAt;
+    if (cachedStart == null || cachedEnd == null) return false;
+    int seconds(DateTime moment) => moment.millisecondsSinceEpoch ~/ 1000;
+    return seconds(cachedStart) == seconds(local.startTime) &&
+        seconds(cachedEnd) == seconds(local.endTime ?? local.startTime);
   }
 
   /// Baixa a avaliação do servidor e a grava como linha de edição, no lugar
@@ -931,9 +946,15 @@ class AssessmentRepository {
         .getSingleOrNull();
     if (row == null) return;
     if (serverStartTime != null) {
+      // O fim também (`assessedAt` é o fim, ou o início sem fim, como no
+      // download): senão a próxima edição acharia o horário diferente do
+      // cache e baixaria de novo à toa (ver [_sameTimesAsCache]).
       await (_db.update(_db.participants)
             ..where((t) => t.id.equals(row.trainingParticipantId)))
-          .write(ParticipantsCompanion(assessmentStartTime: Value(serverStartTime)));
+          .write(ParticipantsCompanion(
+        assessmentStartTime: Value(serverStartTime),
+        assessedAt: Value(row.endTime ?? row.startTime),
+      ));
     }
     if (row.syncStatus == LocalSyncStatus.draft) {
       // Reaberta durante o envio: o rascunho segue, agora a partir da revisão

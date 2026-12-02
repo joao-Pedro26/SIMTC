@@ -1630,6 +1630,8 @@ void main() {
             ..where((t) => t.id.equals('tp-1')))
           .getSingle();
       expect(participant.assessmentStartTime, '2026-09-29T11:05:00.123Z');
+      expect(participant.assessedAt, (await row(a.id)).endTime,
+          reason: 'o fim também, senão a próxima edição baixaria de novo à toa');
     });
 
     test('saveEditResult sem startTime (servidor antigo) não mexe no participante',
@@ -1706,6 +1708,8 @@ void main() {
       String? assessmentId,
       int? revision,
       String status = 'APROVADO',
+      String? startTime,
+      DateTime? assessedAt,
     }) {
       return db.into(db.participants).insert(
             ParticipantsCompanion.insert(
@@ -1717,10 +1721,32 @@ void main() {
               status: status,
               assessmentId: Value(assessmentId),
               assessmentRevision: Value(revision),
+              assessmentStartTime: Value(startTime),
+              assessedAt: Value(assessedAt),
               cachedAt: DateTime(2026, 9, 12, 8),
             ),
           );
     }
+
+    /// O cache como o download o deixa para [a]: o início como o servidor o
+    /// manda (texto, com milissegundos) e o fim em `assessedAt`.
+    Future<void> seedCachedLike(
+      LocalAssessment a, {
+      int revision = 4,
+      Duration startShift = Duration.zero,
+      Duration endShift = Duration.zero,
+    }) =>
+        seedCached(
+          a.trainingParticipantId,
+          assessmentId: 'pa-1',
+          revision: revision,
+          startTime: a.startTime
+              .add(startShift)
+              .add(const Duration(milliseconds: 123))
+              .toUtc()
+              .toIso8601String(),
+          assessedAt: (a.endTime ?? a.startTime).add(endShift),
+        );
 
     Future<EditStart> startEdit(
       AssessmentRepository repo, {
@@ -1789,10 +1815,10 @@ void main() {
       expect(saved.editedFromRevision, 3);
     });
 
-    test('synced com ids iguais ao cache vira draft com editedFromRevision = syncedRevision',
+    test('synced com ids e horário iguais ao cache vira draft com editedFromRevision = syncedRevision',
         () async {
-      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
       final a = await syncedRow('tp-1', remoteId: 'pa-1', revision: 4);
+      await seedCachedLike(a);
       final repo = withRemote(() => throw StateError('não devia baixar'));
 
       final result = await startEdit(repo);
@@ -1803,6 +1829,39 @@ void main() {
       expect(saved.syncStatus, LocalSyncStatus.draft);
       expect(saved.editedFromRevision, 4);
       expect(saved.id, a.id, reason: 'a linha e as marcações são as mesmas');
+    });
+
+    // Antes de 02/12/2026 o "Corrigir horário" da web não subia a revisão: o
+    // horário diferente do cache é o sinal de que a linha daqui está velha, e
+    // mandá-la de volta desfaria a correção.
+    for (final (name, start, end) in [
+      ('o início', const Duration(minutes: -20), Duration.zero),
+      ('o fim', Duration.zero, const Duration(minutes: 15)),
+    ]) {
+      test('synced com a mesma revisão mas $name diferente do cache: baixa de novo',
+          () async {
+        final a = await syncedRow('tp-1', remoteId: 'pa-1', revision: 4);
+        await seedCachedLike(a, startShift: start, endShift: end);
+        final repo = withRemote(() => Success(remote));
+
+        final result = await startEdit(repo);
+
+        expect(result, EditStart.ready);
+        expect(fetched, ['tp-1']);
+        final saved = await repository.findByParticipant('tp-1');
+        expect(saved!.startTime, remote.startTime.toLocal(),
+            reason: 'vale o horário do servidor');
+      });
+    }
+
+    test('synced com o cache sem horário: não dá para confirmar, baixa de novo',
+        () async {
+      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
+      await syncedRow('tp-1', remoteId: 'pa-1', revision: 4);
+      final repo = withRemote(() => Success(remote));
+
+      expect(await startEdit(repo), EditStart.ready);
+      expect(fetched, ['tp-1']);
     });
 
     test('ids ausentes e sem internet: needsInternet, e a linha fica como está',
@@ -1980,8 +2039,8 @@ void main() {
     });
 
     test('findCurrent devolve a linha de edição já aberta (é um draft)', () async {
-      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
       final a = await syncedRow('tp-1', remoteId: 'pa-1', revision: 4);
+      await seedCachedLike(a);
       await startEdit(withRemote(() => throw StateError('x')));
 
       final current = await repository.findCurrent(
@@ -1993,8 +2052,8 @@ void main() {
 
     test('confirmar a edição aberta a põe de volta na fila como edição',
         () async {
-      await seedCached('tp-1', assessmentId: 'pa-1', revision: 4);
       final a = await syncedRow('tp-1', remoteId: 'pa-1', revision: 4);
+      await seedCachedLike(a);
       await startEdit(withRemote(() => throw StateError('x')));
 
       await repository.confirm(a.id, participantName: 'P', score: 90);

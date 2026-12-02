@@ -893,16 +893,19 @@ void main() {
       expect(find.byType(ResultScreen), findsOneWidget);
     });
 
-    /// A avaliação já aceita pelo servidor (id e revisão iguais aos do cache).
+    /// A avaliação já aceita pelo servidor (id, revisão e horário iguais aos do
+    /// cache, como o download os deixa).
     Future<void> acceptedHere() async {
       await seedParticipant(status: 'APROVADO', score: 85);
-      await (db.update(db.participants)..where((t) => t.id.equals('tp-1'))).write(
-          const ParticipantsCompanion(
-              assessedByConsultantId: Value('c-eu'),
-              assessmentId: Value('pa-1'),
-              assessmentRevision: Value(4)));
       await confirmedHere({'inf-1': 'inf-1-PM'});
       final local = await db.select(db.localAssessments).getSingle();
+      await (db.update(db.participants)..where((t) => t.id.equals('tp-1'))).write(
+          ParticipantsCompanion(
+              assessedByConsultantId: const Value('c-eu'),
+              assessmentId: const Value('pa-1'),
+              assessmentRevision: const Value(4),
+              assessmentStartTime: Value(local.startTime.toUtc().toIso8601String()),
+              assessedAt: Value(local.endTime ?? local.startTime)));
       await assessmentRepository.saveSendResults(
         {local.id: null},
         at: at(9, 0),
