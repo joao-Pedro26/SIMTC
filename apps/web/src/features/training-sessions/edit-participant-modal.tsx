@@ -141,7 +141,7 @@ export function EditParticipantModal({
         <h2 id="edit-participant-title" className={dialogStyles.title}>
           Editar participante — {participant.name}
         </h2>
-        <p className={styles.cpf}>CPF {formatCpf(participant.cpf)} (não pode ser alterado)</p>
+        <p className={styles.cpf}>CPF {formatCpf(participant.cpf)}</p>
 
         <div className={styles.fields}>
           <div className={styles.field}>
