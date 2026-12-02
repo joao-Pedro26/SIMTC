@@ -66,6 +66,9 @@ class ParticipantRow extends StatelessWidget {
   // com o menu tem um recuo próprio à direita.
   EdgeInsets get _sides => EdgeInsets.symmetric(horizontal: horizontalInset);
 
+  static const double _basePadding = AppSpacing.lg - 1;
+  static const double _topPadding = AppSpacing.lg + 3;
+
   @override
   Widget build(BuildContext context) {
     // O fundo é do `Material`, embaixo do `InkWell`: num `Container` filho
@@ -77,8 +80,8 @@ class ParticipantRow extends StatelessWidget {
         child: _withMenu(Container(
           // Em cima, 4 a mais que embaixo: o ⋮ do ADMIN pousa nessa faixa.
           padding: const EdgeInsets.only(
-            top: AppSpacing.lg + 3,
-            bottom: AppSpacing.lg - 1,
+            top: _topPadding,
+            bottom: _basePadding,
           ),
           decoration: BoxDecoration(
             border: Border(top: BorderSide(color: accentColor, width: 0.8)),
@@ -162,7 +165,8 @@ class ParticipantRow extends StatelessWidget {
       children: [
         card,
         Positioned(
-          top: 0,
+          // Acompanha o recuo de cima: o ⋮ desce junto com ele.
+          top: _topPadding - _basePadding,
           right: horizontalInset - AppSpacing.md,
           child: menu!,
         ),

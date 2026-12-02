@@ -1376,6 +1376,8 @@ void main() {
       final chip = tester.getRect(find.text('Aprovado · 86%'));
 
       expect(dots.width, closeTo(20, 0.5));
+      // O ⋮ acompanha o recuo de cima (19): 4 abaixo do que ficava com 15.
+      expect(dots.top - tester.getRect(row).top, closeTo(4 + 6, 0.5));
       // O ⋮ na altura do nome ou acima, na mesma coluna da seta, sem tocá-la.
       expect(dots.center.dy, lessThanOrEqualTo(name.center.dy));
       expect(dots.bottom, lessThanOrEqualTo(arrow.top));
