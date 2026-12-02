@@ -3,7 +3,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ParticipantsService } from './participants.service';
-import { PARTICIPANT_IMPORT_MAX_BYTES, UserRole } from '@simtc/shared-types';
+import { JwtPayload, PARTICIPANT_IMPORT_MAX_BYTES, UserRole } from '@simtc/shared-types';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ValidateCpfPipe } from '../common/pipes/validate-cpf.pipe';
 import { AddParticipantDto } from './dto/add-participant.dto';
 import { ImportParticipantsBodyDto } from './dto/import-participants.dto';
@@ -136,13 +137,17 @@ export class ParticipantsController {
   @Patch('participants/:participantId')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Admin corrige nome, e-mail e CNH do participante (apaga certificado e relatório já gerados se nome ou CNH mudarem)' })
+  @Roles(UserRole.ADMIN, UserRole.CONSULTANT)
+  @ApiOperation({
+    summary:
+      'Admin (ou o consultor atribuído, com o treinamento em andamento) corrige nome, e-mail e CNH do participante (apaga certificado e relatório já gerados se nome ou CNH mudarem)',
+  })
   updateParticipantData(
     @Param('participantId') participantId: string,
     @Body() dto: UpdateParticipantDataDto,
+    @CurrentUser() user: JwtPayload,
   ) {
-    return this.service.updateParticipantData(participantId, dto);
+    return this.service.updateParticipantData(participantId, dto, user);
   }
 
   @Get('participants/:participantId/signature')

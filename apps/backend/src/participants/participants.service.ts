@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { StorageService } from '../storage/storage.service';
 import { randomUUID } from 'crypto';
-import { RegisterParticipantPublicDto, SignatureAction, SignaturePreviewResponse, SignatureRemoveResponse } from '@simtc/shared-types';
+import { JwtPayload, RegisterParticipantPublicDto, SignatureAction, SignaturePreviewResponse, SignatureRemoveResponse, UserRole } from '@simtc/shared-types';
 import { AddParticipantDto, ParticipationType } from './dto/add-participant.dto';
 import { SignatureLookupDto } from './dto/signature-lookup.dto';
 import { UpdateParticipantTypeDto } from './dto/update-participant-type.dto';
@@ -526,17 +526,37 @@ export class ParticipantsService {
    * (os de outros treinamentos ficam, são o registro do que valia na época).
    * Só o e-mail mudar não apaga nada. Os arquivos saem do Storage depois do
    * commit, em melhor esforço.
+   *
+   * O consultor também corrige (02/12/2026), mas só nos treinamentos em que
+   * está atribuído e só com o treinamento em andamento. O ADMIN, em qualquer um.
    */
-  async updateParticipantData(trainingParticipantId: string, dto: UpdateParticipantDataDto) {
+  async updateParticipantData(
+    trainingParticipantId: string,
+    dto: UpdateParticipantDataDto,
+    user?: JwtPayload,
+  ) {
     const record = await this.prisma.trainingParticipant.findUnique({
       where: { id: trainingParticipantId },
       include: {
         participant: true,
         certificate: { select: { id: true, pdfUrl: true } },
         assessment: { select: { id: true, reportPdfUrl: true } },
+        training: { select: { status: true, consultants: { select: { consultantId: true } } } },
       },
     });
     if (!record) throw new NotFoundException('Participante não encontrado');
+
+    if (user?.role === UserRole.CONSULTANT) {
+      const consultantId = user.consultantId;
+      if (!consultantId || !record.training.consultants.some((c) => c.consultantId === consultantId)) {
+        throw new ForbiddenException('Você não está atribuído a este treinamento.');
+      }
+      if (record.training.status !== 'EM_ANDAMENTO') {
+        throw new ForbiddenException(
+          'Este treinamento não está em andamento: o participante não pode mais ser editado.',
+        );
+      }
+    }
 
     const data: {
       name?: string;

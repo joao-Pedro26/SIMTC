@@ -715,6 +715,7 @@ describe('ParticipantsService', () => {
       participant: stored,
       certificate: { id: 'c1', pdfUrl: CERT_URL },
       assessment: { id: 'pa1', reportPdfUrl: REPORT_URL },
+      training: { status: 'EM_ANDAMENTO', consultants: [{ consultantId: 'c-1' }] },
       ...over,
     });
 
@@ -850,6 +851,70 @@ describe('ParticipantsService', () => {
       await expect(service.updateParticipantData('tp1', {} as any)).rejects.toThrow(BadRequestException);
       expect(mockPrisma.participant.update).not.toHaveBeenCalled();
     });
+
+    describe('consultor', () => {
+      const consultor = (consultantId?: string) =>
+        ({ sub: 'u-1', role: UserRole.CONSULTANT, consultantId }) as any;
+
+      it('lê o status e os consultores do treinamento da inscrição', async () => {
+        await service.updateParticipantData('tp1', { name: 'Ana Paula' } as any, consultor('c-1'));
+
+        expect(mockPrisma.trainingParticipant.findUnique).toHaveBeenCalledWith(
+          expect.objectContaining({
+            include: expect.objectContaining({
+              training: { select: { status: true, consultants: { select: { consultantId: true } } } },
+            }),
+          }),
+        );
+      });
+
+      it('atribuído ao treinamento em andamento: grava', async () => {
+        await service.updateParticipantData('tp1', { name: 'Ana Paula' } as any, consultor('c-1'));
+
+        expect(mockPrisma.participant.update).toHaveBeenCalled();
+      });
+
+      it('não atribuído: 403 e nada grava', async () => {
+        const call = service.updateParticipantData('tp1', { name: 'Ana Paula' } as any, consultor('c-9'));
+
+        await expect(call).rejects.toThrow(ForbiddenException);
+        await expect(call).rejects.toThrow('Você não está atribuído a este treinamento.');
+        expect(mockPrisma.participant.update).not.toHaveBeenCalled();
+      });
+
+      it('sem consultantId no token: 403', async () => {
+        await expect(
+          service.updateParticipantData('tp1', { name: 'Ana Paula' } as any, consultor(undefined)),
+        ).rejects.toThrow(ForbiddenException);
+        expect(mockPrisma.participant.update).not.toHaveBeenCalled();
+      });
+
+      it.each(['PLANEJADO', 'CONCLUIDO', 'CANCELADO'])('treinamento %s: 403', async (status) => {
+        mockPrisma.trainingParticipant.findUnique.mockResolvedValue(
+          record({ training: { status, consultants: [{ consultantId: 'c-1' }] } }),
+        );
+
+        const call = service.updateParticipantData('tp1', { name: 'Ana Paula' } as any, consultor('c-1'));
+
+        await expect(call).rejects.toThrow(
+          'Este treinamento não está em andamento: o participante não pode mais ser editado.',
+        );
+        expect(mockPrisma.participant.update).not.toHaveBeenCalled();
+      });
+
+      it('o ADMIN continua editando treinamento concluído', async () => {
+        mockPrisma.trainingParticipant.findUnique.mockResolvedValue(
+          record({ training: { status: 'CONCLUIDO', consultants: [] } }),
+        );
+
+        await service.updateParticipantData('tp1', { name: 'Ana Paula' } as any, {
+          sub: 'u-0',
+          role: UserRole.ADMIN,
+        } as any);
+
+        expect(mockPrisma.participant.update).toHaveBeenCalled();
+      });
+    });
   });
 
   describe('UpdateParticipantDataDto', () => {
@@ -884,8 +949,8 @@ describe('ParticipantsService', () => {
     const handler = ParticipantsController.prototype.updateParticipantData;
     const reflector = new Reflector();
 
-    it('exige o papel ADMIN, depois do JwtAuthGuard e do RolesGuard', () => {
-      expect(reflector.get<UserRole[]>(ROLES_KEY, handler)).toEqual([UserRole.ADMIN]);
+    it('aceita ADMIN e CONSULTANT, depois do JwtAuthGuard e do RolesGuard', () => {
+      expect(reflector.get<UserRole[]>(ROLES_KEY, handler)).toEqual([UserRole.ADMIN, UserRole.CONSULTANT]);
       expect(reflector.get(GUARDS_METADATA, handler)).toEqual([JwtAuthGuard, RolesGuard]);
     });
   });
