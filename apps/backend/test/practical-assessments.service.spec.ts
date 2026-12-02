@@ -1173,12 +1173,13 @@ describe('PracticalAssessmentsService.updateTimes (correção de data e horário
         date: new Date('2026-11-20T00:00:00.000Z'),
         startTime: new Date('2026-11-20T11:30:00.000Z'),
         endTime: new Date('2026-11-20T12:10:00.000Z'),
+        revision: { increment: 1 },
       },
       select: { id: true, date: true, startTime: true, endTime: true },
     });
   });
 
-  it('não toca na revision: corrigir horário não recusa a edição das faltas', async () => {
+  it('sobe a revision: uma edição feita sobre o horário antigo não desfaz a correção (02/12/2026)', async () => {
     const { prisma, service } = build();
 
     await service.updateTimes('pa-1', {
@@ -1186,7 +1187,7 @@ describe('PracticalAssessmentsService.updateTimes (correção de data e horário
       startTime: '2026-11-20T11:30:00.000Z',
     });
 
-    expect(prisma.practicalAssessment.update.mock.calls[0][0].data).not.toHaveProperty('revision');
+    expect(prisma.practicalAssessment.update.mock.calls[0][0].data.revision).toEqual({ increment: 1 });
   });
 
   it('sem hora de término, limpa o término', async () => {
@@ -1323,6 +1324,8 @@ describe('PracticalAssessmentsController.unassign', () => {
 describe('PracticalAssessmentsService.editAssessment (edição de avaliação concluída, 01/12/2026)', () => {
   const CERT_URL = 'https://x.supabase.co/storage/v1/object/public/certificates/tp-1/c1.pdf';
   const REPORT_URL = 'https://x.supabase.co/storage/v1/object/public/reports/tp-1/r1.pdf';
+  const START = '2026-12-02T11:00:00.000Z';
+  const END = '2026-12-02T11:30:00.000Z';
 
   function baseAssessment(over: Record<string, unknown> = {}, participant: Record<string, unknown> = {}) {
     return {
@@ -1331,6 +1334,8 @@ describe('PracticalAssessmentsService.editAssessment (edição de avaliação co
       revision: 2,
       score: 80,
       reportPdfUrl: REPORT_URL,
+      startTime: new Date(START),
+      endTime: new Date(END),
       items: [{ infractionNoteId: 'n-old', observation: null }],
       trainingParticipant: {
         id: 'tp-1',
@@ -1348,7 +1353,7 @@ describe('PracticalAssessmentsService.editAssessment (edição de avaliação co
       practicalAssessment: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         update: jest.fn().mockResolvedValue({}),
-        findUniqueOrThrow: jest.fn().mockResolvedValue({ score: 0, revision: 3 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ score: 0, revision: 3, startTime: new Date(START) }),
       },
       assessmentItem: {
         deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -1387,7 +1392,7 @@ describe('PracticalAssessmentsService.editAssessment (edição de avaliação co
   }
 
   const dto = { knownRevision: 2, items: [{ infractionNoteId: 'n-m', observation: '  Parou  ' }] };
-  const asOwner = (service: PracticalAssessmentsService, body = dto, id = 'pa-1') =>
+  const asOwner = (service: PracticalAssessmentsService, body: EditAssessmentDto = dto, id = 'pa-1') =>
     service.editAssessment(id, body, 'c-1', 'u-1', UserRole.CONSULTANT);
 
   async function refusal(promise: Promise<unknown>): Promise<HttpException> {
@@ -1417,6 +1422,7 @@ describe('PracticalAssessmentsService.editAssessment (edição de avaliação co
       revision: 3,
       score: 0,
       participantStatus: 'NAO_RECOMENDADO',
+      startTime: START,
     });
   });
 
@@ -1432,7 +1438,7 @@ describe('PracticalAssessmentsService.editAssessment (edição de avaliação co
   it('a nota virada para cima muda Não recomendado para Aprovado', async () => {
     const { tx, service } = build(baseAssessment({ score: 0 }, { status: 'NAO_RECOMENDADO' }));
     tx.assessmentItem.findMany.mockResolvedValue([]);
-    tx.practicalAssessment.findUniqueOrThrow.mockResolvedValue({ score: 100, revision: 3 });
+    tx.practicalAssessment.findUniqueOrThrow.mockResolvedValue({ score: 100, revision: 3, startTime: new Date(START) });
 
     const result = await asOwner(service, { knownRevision: 2, items: [] });
 
@@ -1499,9 +1505,103 @@ describe('PracticalAssessmentsService.editAssessment (edição de avaliação co
       revision: 3,
       score: 0,
       participantStatus: 'NAO_RECOMENDADO',
+      startTime: START,
     });
     expect(tx.practicalAssessment.updateMany).not.toHaveBeenCalled();
     expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  describe('horário (02/12/2026)', () => {
+    const NEW_START = '2026-12-02T10:40:00.000Z';
+    const NEW_END = '2026-12-02T11:05:00.000Z';
+    const timesWritten = (tx: ReturnType<typeof build>['tx']) =>
+      tx.practicalAssessment.update.mock.calls.map(([arg]: [{ data: Record<string, unknown> }]) => arg.data);
+
+    it('grava início e fim na mesma transação e devolve o startTime gravado', async () => {
+      const { tx, service } = build();
+      tx.practicalAssessment.findUniqueOrThrow.mockResolvedValue({
+        score: 0,
+        revision: 3,
+        startTime: new Date(NEW_START),
+      });
+
+      const result = await asOwner(service, { ...dto, startTime: NEW_START, endTime: NEW_END });
+
+      expect(timesWritten(tx)).toContainEqual(
+        expect.objectContaining({ startTime: new Date(NEW_START), endTime: new Date(NEW_END) }),
+      );
+      expect(result.startTime).toBe(NEW_START);
+    });
+
+    it('sem horário no corpo (app antigo): não mexe no horário gravado', async () => {
+      const { tx, service } = build();
+
+      await asOwner(service);
+
+      for (const data of timesWritten(tx)) {
+        expect(data).not.toHaveProperty('startTime');
+        expect(data).not.toHaveProperty('endTime');
+      }
+    });
+
+    it('fim antes do início: 400 e nada gravado', async () => {
+      const { tx, service } = build();
+
+      await expect(
+        asOwner(service, { ...dto, startTime: NEW_END, endTime: NEW_START }),
+      ).rejects.toThrow('A hora de término precisa ser depois da hora de início');
+      expect(tx.practicalAssessment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('só o fim, antes do início gravado: 400', async () => {
+      const { tx, service } = build();
+
+      await expect(asOwner(service, { ...dto, endTime: '2026-12-02T10:00:00.000Z' })).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(tx.practicalAssessment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('só o horário mudou (mesmas faltas): grava, sobe a revision e apaga os documentos', async () => {
+      const { tx, service } = build(baseAssessment({ items: [{ infractionNoteId: 'n-m', observation: 'Parou' }] }));
+
+      await asOwner(service, { ...dto, startTime: NEW_START, endTime: NEW_END });
+
+      expect(tx.practicalAssessment.updateMany).toHaveBeenCalledWith({
+        where: { id: 'pa-1', revision: 2 },
+        data: { revision: { increment: 1 } },
+      });
+      expect(tx.certificate.deleteMany).toHaveBeenCalled();
+    });
+
+    it('reenvio com o mesmo horário já gravado: sucesso sem gravar', async () => {
+      const applied = baseAssessment(
+        {
+          revision: 3,
+          score: 0,
+          startTime: new Date(NEW_START),
+          endTime: new Date(NEW_END),
+          items: [{ infractionNoteId: 'n-m', observation: 'Parou' }],
+        },
+        { status: 'NAO_RECOMENDADO', certificate: null },
+      );
+      const { service, tx } = build(applied);
+
+      const result = await asOwner(service, { ...dto, startTime: NEW_START, endTime: NEW_END });
+
+      expect(result).toMatchObject({ revision: 3, startTime: NEW_START });
+      expect(tx.practicalAssessment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('revision = known + 1, mesmas faltas, mas outro horário: REVISION_CONFLICT', async () => {
+      const { service } = build(
+        baseAssessment({ revision: 3, items: [{ infractionNoteId: 'n-m', observation: 'Parou' }] }),
+      );
+
+      const error = await refusal(asOwner(service, { ...dto, startTime: NEW_START, endTime: NEW_END }));
+
+      expect(error.getResponse()).toMatchObject({ code: 'REVISION_CONFLICT' });
+    });
   });
 
   it('o reenvio vale mesmo depois de a sessão ser concluída: a edição já tinha sido aceita', async () => {
@@ -1632,7 +1732,20 @@ describe('EditAssessmentDto', () => {
     expect(await check({ knownRevision: 1, items: [] })).toHaveLength(0);
   });
 
+  it('aceita início e fim em ISO 8601', async () => {
+    expect(
+      await check({
+        knownRevision: 1,
+        items: [],
+        startTime: '2026-12-02T11:00:00.000Z',
+        endTime: '2026-12-02T11:30:00.000Z',
+      }),
+    ).toHaveLength(0);
+  });
+
   it.each([
+    [{ knownRevision: 1, items: [], startTime: '11:00' }],
+    [{ knownRevision: 1, items: [], endTime: 'amanhã' }],
     [{ knownRevision: -1, items: [] }],
     [{ knownRevision: 1.5, items: [] }],
     [{ items: [] }],

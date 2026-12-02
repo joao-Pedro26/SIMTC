@@ -73,6 +73,8 @@ export interface EditAssessmentResult {
   revision: number;
   score: number;
   participantStatus: string;
+  /** O início gravado (ISO): o app o guarda para a próxima reserva offline. */
+  startTime: string;
 }
 
 /** As mesmas faltas, na mesma nota e com a mesma observação, em qualquer ordem. */
@@ -324,6 +326,10 @@ export class PracticalAssessmentsService {
    * uma edição já aceita (a resposta se perdeu) responde sucesso sem gravar, e
    * vale antes de qualquer outra regra: ela já tinha sido aplicada.
    *
+   * Desde 02/12/2026 a correção pode levar `startTime`/`endTime` (mesma
+   * transação, mesmo apagamento dos documentos); ausentes, o horário gravado
+   * fica. O reenvio só é reconhecido com o mesmo horário.
+   *
    * Recusas definitivas levam `code` no corpo (ver `sync-refused.exception.ts`);
    * erro inesperado propaga, e o app tenta de novo.
    */
@@ -372,14 +378,24 @@ export class PracticalAssessmentsService {
       infractionNoteId: item.infractionNoteId,
       observation: normalizeObservation(item.observation),
     }));
+    const startTime = dto.startTime !== undefined ? new Date(dto.startTime) : undefined;
+    const endTime = dto.endTime !== undefined ? new Date(dto.endTime) : undefined;
+    const sameTimes =
+      (startTime === undefined || startTime.getTime() === assessment.startTime.getTime()) &&
+      (endTime === undefined || endTime.getTime() === assessment.endTime?.getTime());
 
     // Reenvio de uma edição já aplicada: a resposta do primeiro envio se perdeu.
-    if (assessment.revision === dto.knownRevision + 1 && sameFaults(assessment.items, wanted)) {
+    if (
+      assessment.revision === dto.knownRevision + 1 &&
+      sameFaults(assessment.items, wanted) &&
+      sameTimes
+    ) {
       return {
         assessmentId: id,
         revision: assessment.revision,
         score: assessment.score ?? 0,
         participantStatus: participant.status,
+        startTime: assessment.startTime.toISOString(),
       };
     }
 
@@ -403,6 +419,16 @@ export class PracticalAssessmentsService {
         EDIT_REFUSAL_REVISION_CONFLICT,
         'A avaliação mudou no servidor desde que você a abriu.',
       );
+    }
+
+    // Só confere quando o horário veio: um registro antigo esquisito não pode
+    // travar a correção das faltas.
+    if (startTime !== undefined || endTime !== undefined) {
+      const effectiveStart = startTime ?? assessment.startTime;
+      const effectiveEnd = endTime ?? assessment.endTime;
+      if (effectiveEnd && effectiveEnd.getTime() <= effectiveStart.getTime()) {
+        throw new BadRequestException('A hora de término precisa ser depois da hora de início');
+      }
     }
 
     const noteIds = [...new Set(wanted.map((item) => item.infractionNoteId))];
@@ -475,16 +501,21 @@ export class PracticalAssessmentsService {
       });
       await this.applyScore(tx, id, items, participant.id);
 
-      // A nota mudou: o que foi gerado com a anterior não vale mais.
+      // A nota (ou o horário) mudou: o que foi gerado antes não vale mais.
       await tx.certificate.deleteMany({ where: { trainingParticipantId: participant.id } });
       await tx.practicalAssessment.update({
         where: { id },
-        data: { reportPdfUrl: null, reportGeneratedAt: null },
+        data: {
+          reportPdfUrl: null,
+          reportGeneratedAt: null,
+          ...(startTime !== undefined ? { startTime } : {}),
+          ...(endTime !== undefined ? { endTime } : {}),
+        },
       });
 
       const saved = await tx.practicalAssessment.findUniqueOrThrow({
         where: { id },
-        select: { score: true, revision: true },
+        select: { score: true, revision: true, startTime: true },
       });
       const score = saved.score ?? 0;
       return {
@@ -492,6 +523,7 @@ export class PracticalAssessmentsService {
         revision: saved.revision,
         score,
         participantStatus: getApprovalStatus(score) as string,
+        startTime: saved.startTime.toISOString(),
       };
     }, SYNC_TRANSACTION_OPTIONS);
 
@@ -532,6 +564,10 @@ export class PracticalAssessmentsService {
    * para quando a nota é lançada depois da avaliação: o relatório deve mostrar
    * quando ela aconteceu, não quando foi digitada. Nota, faltas e status do
    * participante não mudam; o PDF já gerado só muda quando for gerado de novo.
+   *
+   * Sobe a `revision` (02/12/2026): a edição pelo app leva o horário, e uma
+   * edição montada sobre o horário antigo seria aceita e desfaria esta
+   * correção. Com a revisão nova, ela é recusada e o app baixa de novo.
    */
   async updateTimes(id: string, dto: UpdateAssessmentTimesDto) {
     const date = new Date(dto.date);
@@ -553,7 +589,7 @@ export class PracticalAssessmentsService {
 
     return this.prisma.practicalAssessment.update({
       where: { id },
-      data: { date, startTime, endTime },
+      data: { date, startTime, endTime, revision: { increment: 1 } },
       select: { id: true, date: true, startTime: true, endTime: true },
     });
   }

@@ -73,7 +73,7 @@ export class PracticalAssessmentsController {
   @Roles(UserRole.ADMIN, UserRole.CONSULTANT)
   @ApiOperation({
     summary:
-      'Corrige as faltas de uma avaliação concluída (quem avaliou ou ADMIN); recalcula a nota e apaga o relatório e o certificado gerados',
+      'Corrige as faltas (e, opcionalmente, o horário) de uma avaliação concluída (quem avaliou ou ADMIN); recalcula a nota e apaga o relatório e o certificado gerados',
   })
   edit(@Param('id') id: string, @Body() dto: EditAssessmentDto, @CurrentUser() user: JwtPayload) {
     return this.service.editAssessment(id, dto, user.consultantId, user.sub, user.role);
@@ -82,7 +82,7 @@ export class PracticalAssessmentsController {
   @Patch(':id/times')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Corrige data, hora de início e de término de uma avaliação salva (ADMIN)' })
+  @ApiOperation({ summary: 'Corrige data, hora de início e de término de uma avaliação salva (ADMIN); sobe a revision' })
   updateTimes(@Param('id') id: string, @Body() dto: UpdateAssessmentTimesDto) {
     return this.service.updateTimes(id, dto);
   }
