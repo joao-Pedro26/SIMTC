@@ -495,7 +495,7 @@ void main() {
           .thenAnswer((_) async => const Success<void>(null));
     });
 
-    test('o ⋮ é só do ADMIN e vale em toda linha; "Desatribuir" é só de quem está '
+    test('o ⋮ do ADMIN vale em toda linha; "Desatribuir" é só de quem está '
         'com outro consultor', () async {
       final comigo = participant(
         'p2',
@@ -510,16 +510,47 @@ void main() {
         withParticipants: [comOutro, comigo, pendente, aprovado],
       );
       for (final p in [comOutro, comigo, pendente, aprovado]) {
-        expect(vm.showsAdminMenu(p), isTrue);
+        expect(vm.showsRowMenu(p), isTrue);
       }
+      expect(vm.canEditParticipant, isTrue);
       expect(vm.canUnassign(comOutro), isTrue);
       expect(vm.canUnassign(comigo), isFalse);
       expect(vm.canUnassign(pendente), isFalse);
       expect(vm.canUnassign(aprovado), isFalse);
+    });
 
-      final consultor = await ready(withParticipants: [comOutro]);
-      expect(consultor.showsAdminMenu(comOutro), isFalse);
+    test('o consultor tem o ⋮ (só para editar) em toda linha com a sessão em '
+        'andamento (02/12/2026)', () async {
+      final pendente = participant('p3');
+      final consultor = await ready(withParticipants: [comOutro, pendente]);
+
+      expect(consultor.canEditParticipant, isTrue);
+      expect(consultor.showsRowMenu(comOutro), isTrue);
+      expect(consultor.showsRowMenu(pendente), isTrue);
       expect(consultor.canUnassign(comOutro), isFalse);
+    });
+
+    test('fora de andamento, o consultor não tem o ⋮; o ADMIN continua com ele',
+        () async {
+      for (final status in [
+        SessionStatus.planejado,
+        SessionStatus.concluido,
+        SessionStatus.cancelado,
+      ]) {
+        final consultor = await ready(
+          withSession: session(status: status),
+          withParticipants: [comOutro],
+        );
+        expect(consultor.canEditParticipant, isFalse, reason: '$status');
+        expect(consultor.showsRowMenu(comOutro), isFalse, reason: '$status');
+
+        final adm = await ready(
+          user: admin,
+          withSession: session(status: status),
+          withParticipants: [comOutro],
+        );
+        expect(adm.showsRowMenu(comOutro), isTrue, reason: '$status');
+      }
     });
 
     test('desatribui, avisa com o nome e baixa o detalhe de novo', () async {

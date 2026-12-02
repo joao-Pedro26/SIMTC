@@ -229,11 +229,18 @@ class SessionDetailViewModel extends ChangeNotifier with ListSearch {
       hasConsultantProfile &&
       situationFor(participant) == ParticipantSituation.pending;
 
-  /// O ⋮ do ADMIN aparece em toda linha (01/12/2026): "Editar participante" vale
-  /// para qualquer um; "Desatribuir" só para quem está com outro consultor
+  /// O ⋮ da linha: o do ADMIN aparece em toda linha (01/12/2026), e o do
+  /// consultor também, com a sessão em andamento (02/12/2026), só para editar.
+  /// "Desatribuir" só para o ADMIN, de quem está com outro consultor
   /// ([canUnassign]). Os participantes do próprio ADMIN continuam pelo ⋮ do
   /// checklist para desatribuir.
-  bool showsAdminMenu(SessionParticipant participant) => isAdmin;
+  bool showsRowMenu(SessionParticipant participant) =>
+      isAdmin || canEditParticipant;
+
+  /// "Editar participante": o ADMIN sempre; o consultor só com a sessão em
+  /// andamento — a mesma regra do `PATCH /participants/:id` no servidor (que
+  /// ainda confere se ele está atribuído). Sem conexão o item fica apagado.
+  bool get canEditParticipant => isAdmin || evaluationOpen;
 
   /// "Desatribuir participante" no ⋮ (decisão de 09/10/2026): só de quem está em
   /// avaliação com outro consultor.

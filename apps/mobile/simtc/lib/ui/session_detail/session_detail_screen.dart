@@ -982,19 +982,19 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         action: _viewModel.canAssign(participant)
             ? _buildAssignButton(participant)
             : null,
-        menu: _viewModel.showsAdminMenu(participant)
-            ? _buildAdminMenu(participant, isOffline)
+        menu: _viewModel.showsRowMenu(participant)
+            ? _buildRowMenu(participant, isOffline)
             : null,
       ),
     );
   }
 
-  /// ⋮ do ADMIN na linha de quem está com outro consultor (decisão de
-  /// 09/10/2026 — não está no canvas): "Desatribuir participante". Segue a
-  /// regra das ações de ADMIN: sem conexão ou com a sessão encerrada, fica à
-  /// vista, apagado, e o aviso da lista diz por quê. Com um desatribuir no ar,
-  /// a linha dele gira e os outros menus não abrem.
-  Widget _buildAdminMenu(SessionParticipant participant, bool isOffline) {
+  /// ⋮ da linha: "Editar participante" (ADMIN sempre; consultor com a sessão
+  /// em andamento, 02/12/2026) e, só para o ADMIN na linha de quem está com
+  /// outro consultor, "Desatribuir participante" (decisão de 09/10/2026), que
+  /// segue a regra das ações de ADMIN. Sem conexão fica à vista, apagado. Com
+  /// um desatribuir no ar, a linha dele gira e os outros menus não abrem.
+  Widget _buildRowMenu(SessionParticipant participant, bool isOffline) {
     final unassigning = _viewModel.unassigningParticipantId;
     if (unassigning == participant.id) {
       return SizedBox.square(
@@ -1006,13 +1006,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
       );
     }
 
-    // "Editar participante" só precisa de conexão (a sessão pode até estar
-    // encerrada: o cadastro é da pessoa, não da sessão); "Desatribuir" segue a
-    // regra de sempre das ações de ADMIN.
+    // "Editar participante" precisa de conexão (para o ADMIN a sessão pode até
+    // estar encerrada: o cadastro é da pessoa, não da sessão); "Desatribuir"
+    // segue a regra de sempre das ações de ADMIN.
     final canUnassign = _viewModel.canUnassign(participant);
     final unassignEnabled =
         canUnassign && _adminActionsEnabled(isOffline) && unassigning == null;
-    final editEnabled = !isOffline && unassigning == null;
+    final editEnabled =
+        _viewModel.canEditParticipant && !isOffline && unassigning == null;
     final enabled = unassignEnabled || editEnabled;
     return SizedBox(
       width: AppSpacing.touchTarget,

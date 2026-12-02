@@ -791,6 +791,10 @@ void main() {
 
   testWidgets('tudo o que se toca tem 48 e rótulo, no consultor e no ADMIN '
       '(Fase 8C)', (tester) async {
+    // Exceção aceita: o ⋮ do card tem 48×32 (ajuste visual de 01/12/2026, para
+    // caber acima da seta sem cobri-la). Sem conexão ele fica apagado e sai da
+    // conferência; o resto da linha do consultor continua conferido.
+    await goOffline();
     await show(tester, withParticipants: [
       participant('1', 'Ana Paula Ribeiro'),
       participant('3', 'Marcos Vinícius Alves',
@@ -1250,14 +1254,17 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('consultor comum não tem o ⋮ na linha de quem está com outro',
-        (tester) async {
+    testWidgets('consultor comum: na linha de quem está com outro, o ⋮ só tem '
+        '"Editar participante"', (tester) async {
       when(() => auth.currentUser).thenReturn(consultora);
 
       await show(tester, withParticipants: [marcos]);
+      await tester.tap(menuOf('3'));
+      await tester.pumpAndSettle();
 
       expect(find.text('Em avaliação com outro consultor.'), findsOneWidget);
-      expect(find.byIcon(AppIcons.more), findsNothing);
+      expect(find.text('Editar participante'), findsOneWidget);
+      expect(find.text('Desatribuir participante'), findsNothing);
     });
 
     testWidgets(
@@ -1316,7 +1323,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('consultor comum não tem o ⋮ em linha nenhuma', (tester) async {
+    testWidgets('consultor comum tem o ⋮ em toda linha com a sessão em andamento',
+        (tester) async {
       when(() => auth.currentUser).thenReturn(consultora);
 
       await show(tester, withParticipants: [
@@ -1325,7 +1333,29 @@ void main() {
             status: ParticipantStatus.aprovado, score: 86.4),
       ]);
 
+      expect(find.byIcon(AppIcons.more), findsNWidgets(2));
+      expect(menuButton(tester, '2').enabled, isTrue);
+    });
+
+    testWidgets('consultor comum em sessão concluída não tem o ⋮', (tester) async {
+      when(() => auth.currentUser).thenReturn(consultora);
+
+      await show(
+        tester,
+        withSession: session(status: SessionStatus.concluido),
+        withParticipants: [participant('2', 'Carlos Eduardo Nunes')],
+      );
+
       expect(find.byIcon(AppIcons.more), findsNothing);
+    });
+
+    testWidgets('consultor comum sem conexão: o ⋮ fica apagado', (tester) async {
+      when(() => auth.currentUser).thenReturn(consultora);
+      await goOffline();
+
+      await show(tester, withParticipants: [participant('2', 'Carlos Eduardo Nunes')]);
+
+      expect(menuButton(tester, '2').enabled, isFalse);
     });
 
     testWidgets('na linha de quem está com outro, o menu tem Desatribuir e Editar',
