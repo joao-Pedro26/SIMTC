@@ -28,7 +28,7 @@ import 'edit_participant_viewmodel.dart';
 ///
 /// Fecha devolvendo `true` quando o servidor gravou, e o aviso ("Dados
 /// atualizados…") sai daqui mesmo, no `ScaffoldMessenger` do app, que continua
-/// na tela de baixo. O CPF só aparece, mascarado.
+/// na tela de baixo. O CPF não aparece nem muda.
 class EditParticipantScreen extends StatefulWidget {
   const EditParticipantScreen({
     super.key,
@@ -171,14 +171,7 @@ class _EditParticipantScreenState extends State<EditParticipantScreen> {
     final form = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          _viewModel.maskedCpf,
-          key: const Key('cpf-mascarado'),
-          style: AppTypography.code,
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        Text('O CPF não pode ser alterado.', style: AppTypography.meta),
-        const SizedBox(height: AppSpacing.lg + 2),
+        const SizedBox(height: AppSpacing.lg),
         _buildNameField(),
         const SizedBox(height: AppSpacing.lg + 2),
         _buildEmailField(),

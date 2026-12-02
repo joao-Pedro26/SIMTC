@@ -150,12 +150,11 @@ void main() {
       .widget<AppCtaButton>(find.widgetWithText(AppCtaButton, 'Salvar'))
       .onPressed;
 
-  testWidgets('mostra os dados, o CPF só como texto mascarado, e Salvar fechado',
-      (tester) async {
+  testWidgets('mostra os dados, sem o CPF, e Salvar fechado', (tester) async {
     await seed();
     await pumpEdit(tester);
 
-    expect(find.text('042.118.***-**'), findsOneWidget);
+    expect(find.text('042.118.***-**'), findsNothing);
     expect(tester.widget<TextField>(field('campo-nome')).controller!.text, 'Ana');
     expect(tester.widget<TextField>(field('campo-email')).controller!.text, 'ana@x.com');
     expect(tester.widget<TextField>(field('campo-cnh-vencimento')).controller!.text,

@@ -66,15 +66,13 @@ void main() {
     return vm;
   }
 
-  test('começa com os dados do cadastro, a validade como dd/mm/aaaa', () async {
-    final vm = (await opened());
+  test('começa com os dados do cadastro, a validade como dd/mm/aaaa', () async {    final vm = (await opened());
 
     expect(vm.isLoading, isFalse);
     expect(vm.name, 'Ana');
     expect(vm.email, 'ana@x.com');
     expect(vm.cnhCategory, 'B');
     expect(vm.cnhExpirationText, '10/01/2026');
-    expect(vm.maskedCpf, '042.118.***-**');
     expect(vm.canSave, isFalse, reason: 'nada mudou');
   });
 

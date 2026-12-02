@@ -8,7 +8,7 @@ import '../../utils/email.dart';
 import '../../utils/result.dart';
 
 /// Estado da tela "Editar participante" (01/12/2026), só para ADMIN: corrige
-/// nome, e-mail e CNH de quem já está inscrito. O CPF só aparece (mascarado).
+/// nome, e-mail e CNH de quem já está inscrito. O CPF não aparece nem muda.
 ///
 /// Só online: o app é offline-first para a avaliação, mas esta correção mexe no
 /// cadastro compartilhado do servidor, e uma fila offline seria muito mais
@@ -63,7 +63,6 @@ class EditParticipantViewModel extends ChangeNotifier {
 
   String? get errorMessage => _errorMessage;
 
-  String get maskedCpf => _participant?.maskedCpf ?? '';
   String get name => _name;
   String get email => _email;
   String? get cnhCategory => _cnhCategory;
