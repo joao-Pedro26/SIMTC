@@ -239,15 +239,38 @@ describe('BulkActionsService', () => {
   });
 
   describe('collectParticipantFiles', () => {
+    it('recusa participante de outro treinamento sem gerar, baixar nem revelar o nome', async () => {
+      mockPrisma.trainingParticipant.findUnique.mockResolvedValue({
+        trainingSessionId: 'sess-outra',
+        participant: { name: 'Helena' },
+        certificate: { pdfUrl: 'https://x/certificates/abc.pdf' },
+        assessment: null,
+      });
+
+      const r = await (service as any).collectParticipantFiles('tp-9', 'sess-1');
+
+      expect(r.result).toEqual({
+        participantId: 'tp-9',
+        name: 'tp-9',
+        status: 'failed',
+        reason: 'Participante não encontrado nesta sessão',
+      });
+      expect(r.certificateBuffer).toBeNull();
+      expect(r.reportBuffer).toBeNull();
+      expect(mockStorage.download).not.toHaveBeenCalled();
+      expect(mockCertificates.generateCertificateForParticipant).not.toHaveBeenCalled();
+    });
+
     it('baixa certificado e relatório quando ambos já existem', async () => {
       mockPrisma.trainingParticipant.findUnique.mockResolvedValue({
+        trainingSessionId: 'sess-1',
         participant: { name: 'Helena' },
         certificate: { pdfUrl: 'https://x/certificates/abc.pdf' },
         assessment: { reportPdfUrl: 'https://x/reports/def.pdf' },
       });
       mockStorage.download.mockImplementation((bucket: string) => Promise.resolve(Buffer.from(bucket)));
 
-      const result = await (service as any).collectParticipantFiles('tp-1');
+      const result = await (service as any).collectParticipantFiles('tp-1', 'sess-1');
 
       expect(result.result.status).toBe('success');
       expect(result.certificateBuffer).toEqual(Buffer.from('certificates'));
@@ -257,13 +280,14 @@ describe('BulkActionsService', () => {
 
     it('marca "skipped" quando não há certificado nem relatório disponíveis', async () => {
       mockPrisma.trainingParticipant.findUnique.mockResolvedValue({
+        trainingSessionId: 'sess-1',
         participant: { name: 'Igor' },
         certificate: null,
         assessment: null,
       });
       mockCertificates.generateCertificateForParticipant.mockRejectedValue(new Error('sem template'));
 
-      const result = await (service as any).collectParticipantFiles('tp-1');
+      const result = await (service as any).collectParticipantFiles('tp-1', 'sess-1');
 
       expect(result.result.status).toBe('skipped');
       expect(result.result.reason).toContain('sem template');

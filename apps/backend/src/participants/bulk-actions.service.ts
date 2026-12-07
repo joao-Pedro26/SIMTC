@@ -185,11 +185,11 @@ export class BulkActionsService {
       trainingSessionId,
       totalItems: participantIds.length,
     });
-    void this.processBulkDownload(job.id, participantIds);
+    void this.processBulkDownload(job.id, trainingSessionId, participantIds);
     return { jobId: job.id };
   }
 
-  private async processBulkDownload(jobId: string, participantIds: string[]) {
+  private async processBulkDownload(jobId: string, trainingSessionId: string, participantIds: string[]) {
     await this.jobs.markRunning(jobId);
 
     const tmpPath = path.join(os.tmpdir(), `simtc-bulk-download-${jobId}.zip`);
@@ -211,7 +211,7 @@ export class BulkActionsService {
       const chunkSize = 5;
       for (let i = 0; i < participantIds.length; i += chunkSize) {
         const chunk = participantIds.slice(i, i + chunkSize);
-        const chunkResults = await Promise.all(chunk.map((id) => this.collectParticipantFiles(id)));
+        const chunkResults = await Promise.all(chunk.map((id) => this.collectParticipantFiles(id, trainingSessionId)));
 
         for (const r of chunkResults) {
           let folderName = r.folderName;
@@ -236,7 +236,10 @@ export class BulkActionsService {
     }
   }
 
-  private async collectParticipantFiles(trainingParticipantId: string): Promise<{
+  private async collectParticipantFiles(
+    trainingParticipantId: string,
+    trainingSessionId: string,
+  ): Promise<{
     certificateBuffer: Buffer | null;
     reportBuffer: Buffer | null;
     folderName: string;
@@ -247,12 +250,19 @@ export class BulkActionsService {
       include: { participant: true, certificate: true, assessment: true },
     });
 
-    if (!tp) {
+    // Os ids vêm do corpo do pedido e a permissão foi conferida sobre a sessão:
+    // participante de outra sessão não entra, nem o nome dele aparece.
+    if (!tp || tp.trainingSessionId !== trainingSessionId) {
       return {
         certificateBuffer: null,
         reportBuffer: null,
         folderName: trainingParticipantId,
-        result: { participantId: trainingParticipantId, name: trainingParticipantId, status: 'failed', reason: 'Participante não encontrado' },
+        result: {
+          participantId: trainingParticipantId,
+          name: trainingParticipantId,
+          status: 'failed',
+          reason: 'Participante não encontrado nesta sessão',
+        },
       };
     }
 
