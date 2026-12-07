@@ -32,10 +32,11 @@ export class StorageService {
     await this.supabase.storage.from(bucket).remove([path]);
   }
 
-  async getSignedUrl(bucket: string, path: string, expiresIn = 3600): Promise<string> {
+  /** Com `downloadName`, o navegador salva o arquivo com esse nome em vez de abri-lo. */
+  async getSignedUrl(bucket: string, path: string, expiresIn = 3600, downloadName?: string): Promise<string> {
     const { data, error } = await this.supabase.storage
       .from(bucket)
-      .createSignedUrl(path, expiresIn);
+      .createSignedUrl(path, expiresIn, downloadName ? { download: downloadName } : undefined);
     if (error) throw new Error(`Storage signed URL failed: ${error.message}`);
     return data.signedUrl;
   }

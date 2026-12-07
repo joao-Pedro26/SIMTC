@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PdfGeneratorService } from './pdf-generator.service';
+import { documentFileName, sanitizeName } from './document-names.util';
 import { StorageService } from '../storage/storage.service';
 import { EmailService } from '../email/email.service';
 import { SIGNATURE_BUCKET } from '../participants/signature.constants';
@@ -455,6 +456,7 @@ export class CertificatesService {
       include: {
         trainingParticipant: {
           include: {
+            participant: { select: { name: true } },
             training: {
               include: {
                 consultants: true,
@@ -485,7 +487,8 @@ export class CertificatesService {
     }
 
     const pdfPath = assessment.reportPdfUrl.split('/reports/')[1];
-    const url = await this.storage.getSignedUrl('reports', pdfPath, 300);
+    const baseName = sanitizeName(assessment.trainingParticipant.participant.name, 'participante');
+    const url = await this.storage.getSignedUrl('reports', pdfPath, 300, documentFileName(baseName, 'relatorio'));
     return { url };
   }
 
@@ -546,7 +549,7 @@ export class CertificatesService {
       where: { id },
       include: {
         trainingParticipant: {
-          include: { training: { select: { companyId: true } } },
+          include: { participant: { select: { name: true } }, training: { select: { companyId: true } } },
         },
       },
     });
@@ -559,7 +562,8 @@ export class CertificatesService {
     }
 
     const pdfPath = cert.pdfUrl.split('/certificates/')[1];
-    const url = await this.storage.getSignedUrl('certificates', pdfPath, 300);
+    const baseName = sanitizeName(cert.trainingParticipant.participant.name, 'participante');
+    const url = await this.storage.getSignedUrl('certificates', pdfPath, 300, documentFileName(baseName, 'certificado'));
     return { url };
   }
 

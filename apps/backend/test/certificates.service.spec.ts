@@ -15,7 +15,7 @@ const mockPrisma = {
   trainingParticipant: { findUniqueOrThrow: jest.fn(), findMany: jest.fn() },
   trainingSession: { findUniqueOrThrow: jest.fn() },
   certificate: { upsert: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
-  practicalAssessment: { update: jest.fn() },
+  practicalAssessment: { update: jest.fn(), findUnique: jest.fn() },
   reportConclusionText: { findFirst: jest.fn() },
   assessmentCategory: { findMany: jest.fn() },
 };
@@ -339,6 +339,37 @@ describe('CertificatesService', () => {
 
     it('nao renderiza o bloco sem observacao', () => {
       expect(render(null)).not.toContain('<div class="instructor-note">');
+    });
+  });
+
+  describe('download individual', () => {
+    const admin = { sub: 'u1', role: 'ADMIN' } as any;
+    const participant = { name: 'João da Silva' };
+
+    it('assina o certificado com o nome da pessoa no arquivo', async () => {
+      mockPrisma.certificate.findUnique.mockResolvedValue({
+        pdfUrl: 'https://x/certificates/s1/a.pdf',
+        trainingParticipant: { participant, training: { companyId: 'c1' } },
+      });
+
+      await service.getDownloadUrl('cert1', admin);
+
+      expect(mockStorage.getSignedUrl).toHaveBeenCalledWith(
+        'certificates', 's1/a.pdf', 300, 'Joao_da_Silva-certificado.pdf',
+      );
+    });
+
+    it('assina o relatório com o nome da pessoa no arquivo', async () => {
+      mockPrisma.practicalAssessment.findUnique.mockResolvedValue({
+        reportPdfUrl: 'https://x/reports/s1/r.pdf',
+        trainingParticipant: { participant, training: { companyId: 'c1', consultants: [] } },
+      });
+
+      await service.getAssessmentReportDownloadUrl('a1', admin);
+
+      expect(mockStorage.getSignedUrl).toHaveBeenCalledWith(
+        'reports', 's1/r.pdf', 300, 'Joao_da_Silva-relatorio.pdf',
+      );
     });
   });
 });
