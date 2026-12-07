@@ -44,7 +44,7 @@ export class JobsController {
       );
     }
 
-    const fileName = `documentos-${jobId}.zip`;
+    const fileName = await this.service.getZipFileName(job.trainingSessionId);
     res.download(job.resultFilePath, fileName, (err) => {
       // Apaga o temporário depois do download (sucesso ou erro no meio do
       // streaming) — é um artefato descartável, não deve acumular em disco.

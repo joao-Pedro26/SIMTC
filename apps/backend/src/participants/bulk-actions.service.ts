@@ -11,6 +11,7 @@ import { ParticipantsService } from './participants.service';
 import { CertificatesService } from '../certificates/certificates.service';
 import { PDF_RENDER_CONCURRENCY } from '../certificates/pdf-generator.service';
 import { StorageService } from '../storage/storage.service';
+import { documentFileName, uniqueBaseName } from '../certificates/document-names.util';
 import { EmailService, EmailRateLimitError } from '../email/email.service';
 import { JobsService, BulkItemResult } from '../jobs/jobs.service';
 import { JwtPayload } from '@simtc/shared-types';
@@ -203,7 +204,7 @@ export class BulkActionsService {
     archive.pipe(output);
 
     try {
-      const usedFolderNames = new Set<string>();
+      const usedNames = new Set<string>();
 
       // Grupos de 5 em paralelo — busca no Storage é I/O-bound, mas cada PDF
       // pesa alguns KB/MB e o VPS tem só 4GB de RAM, então não vale a pena
@@ -214,14 +215,11 @@ export class BulkActionsService {
         const chunkResults = await Promise.all(chunk.map((id) => this.collectParticipantFiles(id, trainingSessionId)));
 
         for (const r of chunkResults) {
-          let folderName = r.folderName;
-          if (usedFolderNames.has(folderName)) {
-            folderName = `${folderName}_${r.result.participantId.slice(-6)}`;
-          }
-          usedFolderNames.add(folderName);
+          // PDFs soltos na raiz: ao extrair, o sistema cria a pasta com o nome do ZIP.
+          const baseName = uniqueBaseName(r.personName, r.result.participantId, usedNames);
 
-          if (r.certificateBuffer) archive.append(r.certificateBuffer, { name: `${folderName}/certificado.pdf` });
-          if (r.reportBuffer) archive.append(r.reportBuffer, { name: `${folderName}/relatorio.pdf` });
+          if (r.certificateBuffer) archive.append(r.certificateBuffer, { name: documentFileName(baseName, 'certificado') });
+          if (r.reportBuffer) archive.append(r.reportBuffer, { name: documentFileName(baseName, 'relatorio') });
 
           await this.jobs.recordItemResult(jobId, r.result);
         }
@@ -242,7 +240,7 @@ export class BulkActionsService {
   ): Promise<{
     certificateBuffer: Buffer | null;
     reportBuffer: Buffer | null;
-    folderName: string;
+    personName: string;
     result: BulkItemResult;
   }> {
     const tp = await this.prisma.trainingParticipant.findUnique({
@@ -256,7 +254,7 @@ export class BulkActionsService {
       return {
         certificateBuffer: null,
         reportBuffer: null,
-        folderName: trainingParticipantId,
+        personName: trainingParticipantId,
         result: {
           participantId: trainingParticipantId,
           name: trainingParticipantId,
@@ -267,7 +265,6 @@ export class BulkActionsService {
     }
 
     const name = tp.participant.name;
-    const folderName = this.sanitizeFolderName(name);
     const problems: string[] = [];
     let certificateBuffer: Buffer | null = null;
     let reportBuffer: Buffer | null = null;
@@ -308,7 +305,7 @@ export class BulkActionsService {
       return {
         certificateBuffer: null,
         reportBuffer: null,
-        folderName,
+        personName: name,
         result: {
           participantId: trainingParticipantId,
           name,
@@ -321,7 +318,7 @@ export class BulkActionsService {
     return {
       certificateBuffer,
       reportBuffer,
-      folderName,
+      personName: name,
       result: {
         participantId: trainingParticipantId,
         name,
@@ -480,18 +477,6 @@ export class BulkActionsService {
     return problems.length
       ? { participantId: trainingParticipantId, name, status: 'failed', reason: problems.join('; ') }
       : { participantId: trainingParticipantId, name, status: 'success' };
-  }
-
-  /** Remove acentos e caracteres inválidos para nome de pasta dentro do ZIP. */
-  private sanitizeFolderName(name: string): string {
-    return (
-      name
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9 ]/g, '')
-        .trim()
-        .replace(/\s+/g, '_') || 'participante'
-    );
   }
 
   private sleep(ms: number) {

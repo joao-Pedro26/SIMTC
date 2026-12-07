@@ -30,6 +30,8 @@ async function bootstrap() {
   app.enableCors({
     origin: process.env.FRONTEND_URL ?? 'http://localhost:3000',
     credentials: true,
+    // Sem isto a web (outra origem) não lê o nome do arquivo no download do ZIP.
+    exposedHeaders: ['Content-Disposition'],
   });
 
   // Swagger (apenas em desenvolvimento)

@@ -8,6 +8,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 
 const mockPrisma = {
   bulkOperationJob: { findFirst: jest.fn(), updateMany: jest.fn() },
+  trainingSession: { findUnique: jest.fn() },
 };
 
 describe('JobsService', () => {
@@ -81,6 +82,24 @@ describe('JobsService', () => {
       await service.onApplicationBootstrap();
 
       expect(spy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('getZipFileName', () => {
+    it('usa a data do treinamento e o nome da empresa', async () => {
+      mockPrisma.trainingSession.findUnique.mockResolvedValue({
+        date: new Date('2026-12-02T00:00:00Z'),
+        company: { name: 'CMPC' },
+      });
+
+      expect(await service.getZipFileName('s1')).toBe('2026-12-02-CMPC.zip');
+    });
+
+    it('cai em documentos.zip quando não há sessão', async () => {
+      mockPrisma.trainingSession.findUnique.mockResolvedValue(null);
+
+      expect(await service.getZipFileName('s1')).toBe('documentos.zip');
+      expect(await service.getZipFileName(null)).toBe('documentos.zip');
     });
   });
 });

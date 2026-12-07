@@ -6,6 +6,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { zipFileName } from '../certificates/document-names.util';
 import { JwtPayload } from '@simtc/shared-types';
 
 export type BulkJobType = 'DELETE_PARTICIPANTS' | 'SEND_CERTIFICATES' | 'DOWNLOAD_ZIP' | 'GENERATE_DOCUMENTS';
@@ -131,6 +132,17 @@ export class JobsService implements OnApplicationBootstrap {
       where: { id: jobId },
       data: { status: 'FAILED', errorMessage },
     });
+  }
+
+  /** Nome com que o ZIP de um job é entregue ao navegador. */
+  async getZipFileName(trainingSessionId: string | null): Promise<string> {
+    const session = trainingSessionId
+      ? await this.prisma.trainingSession.findUnique({
+          where: { id: trainingSessionId },
+          select: { date: true, company: { select: { name: true } } },
+        })
+      : null;
+    return session ? zipFileName(session.date, session.company.name) : 'documentos.zip';
   }
 
   /** Só quem pediu o job (ou ADMIN) pode ver/baixar o resultado. */

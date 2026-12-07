@@ -275,7 +275,7 @@ describe('BulkActionsService', () => {
       expect(result.result.status).toBe('success');
       expect(result.certificateBuffer).toEqual(Buffer.from('certificates'));
       expect(result.reportBuffer).toEqual(Buffer.from('reports'));
-      expect(result.folderName).toBe('Helena');
+      expect(result.personName).toBe('Helena');
     });
 
     it('marca "skipped" quando não há certificado nem relatório disponíveis', async () => {
@@ -580,16 +580,6 @@ describe('BulkActionsService', () => {
         expect(mockJobs.recordItemResult).not.toHaveBeenCalled();
         expect(mockJobs.completeJob).toHaveBeenCalledWith('job-1');
       });
-    });
-  });
-
-  describe('sanitizeFolderName', () => {
-    it('remove acentos, caracteres inválidos e troca espaços por _', () => {
-      expect((service as any).sanitizeFolderName('João da Conceição')).toBe('Joao_da_Conceicao');
-    });
-
-    it('usa um nome default quando o resultado fica vazio', () => {
-      expect((service as any).sanitizeFolderName('%%%')).toBe('participante');
     });
   });
 });
