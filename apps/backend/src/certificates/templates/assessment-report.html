@@ -209,7 +209,14 @@
     margin-top: 15pt;
     margin-left: 42.96pt;
     width: 506.8pt;
+    /* Cidade/data e assinatura nunca se separam entre duas folhas. */
+    break-inside: avoid;
   }
+  .signer { display: inline-block; width: 220pt; text-align: center; }
+  .signer-img { display: block; height: 60pt; max-width: 100%; margin: 0 auto 2pt; object-fit: contain; }
+  /* Sem imagem, a linha guarda o mesmo espaço para assinar à mão. */
+  .signer-line { border-top: 0.5pt solid #000; margin-top: 62pt; }
+  .signer-img + .signer-line { margin-top: 0; }
 </style>
 </head>
 <body>
@@ -283,8 +290,17 @@
     </div>
 
     <div class="signature-block">
-      {{consultantCity}}, {{signatureDate}}<br>
-      {{consultantName}}{{#if credentialDetran}}<br>Credencial Detran-SP {{credentialDetran}}{{/if}}
+      {{consultantCity}}, {{signatureDate}}
+      {{#if consultant}}
+      <br>
+      <div class="signer">
+        {{#if consultant.signatureUrl}}<img class="signer-img" src="{{{consultant.signatureUrl}}}" alt="Assinatura">{{/if}}
+        <div class="signer-line"></div>
+        <div>{{consultant.name}}</div>
+        {{#if consultant.credentialDetran}}<div>Credencial Detran-SP {{consultant.credentialDetran}}</div>{{/if}}
+        {{#if consultant.regMte}}<div>{{consultant.regMte}}</div>{{/if}}
+      </div>
+      {{/if}}
     </div>
   </div>
 </body>

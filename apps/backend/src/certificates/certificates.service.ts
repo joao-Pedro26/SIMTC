@@ -101,6 +101,7 @@ export class CertificatesService {
         participant: true,
         assessment: {
           include: {
+            consultant: true,
             items: {
               include: { infractionNote: { include: { infraction: { include: { category: true } } } } },
             },
@@ -116,7 +117,6 @@ export class CertificatesService {
       include: {
         company: true,
         course: true,
-        responsibleConsultant: true,
         consultants: { include: { consultant: true } },
       },
     });
@@ -139,16 +139,8 @@ export class CertificatesService {
       trainingParticipant.participationType === 'SOMENTE_TEORICA' ? 0 : session.course.practiceHours,
     );
 
-    // Bucket 'signatures' é privado — resolve o path para uma signed URL
-    // temporária (5 min é suficiente para o Puppeteer renderizar o PDF)
     const consultant = session.responsibleConsultant;
-    let signatureUrl: string | null = null;
-    if (consultant?.signatureUrl) {
-      const sigPath = consultant.signatureUrl.startsWith('http')
-        ? consultant.signatureUrl.replace(/.*\/signatures\//, '')
-        : consultant.signatureUrl;
-      signatureUrl = await this.storage.getSignedUrl('signatures', sigPath, 300).catch(() => null);
-    }
+    const signatureUrl = await this.resolveConsultantSignatureUrl(consultant);
 
     // Assinatura do participante: mesmo padrão (bucket privado, signed URL de 300s).
     // Sem signaturePath não chama o storage; falha na signed URL segue sem assinatura.
@@ -198,6 +190,21 @@ export class CertificatesService {
     return updated;
   }
 
+  /**
+   * Bucket 'signatures' é privado: resolve o path para uma signed URL temporária
+   * (5 min bastam para o Puppeteer renderizar). Cadastro antigo pode ter a URL
+   * completa. Sem assinatura ou com falha no Storage, o PDF sai sem a imagem.
+   */
+  private async resolveConsultantSignatureUrl(
+    consultant: { signatureUrl?: string | null } | null | undefined,
+  ): Promise<string | null> {
+    if (!consultant?.signatureUrl) return null;
+    const sigPath = consultant.signatureUrl.startsWith('http')
+      ? consultant.signatureUrl.replace(/.*\/signatures\//, '')
+      : consultant.signatureUrl;
+    return this.storage.getSignedUrl('signatures', sigPath, 300).catch(() => null);
+  }
+
   /** Cor da barra de progresso por tópico — mesmos limiares usados no preview do app web */
   private categoryBarColor(percent: number): string {
     if (percent > 75) return '#48bb78';
@@ -236,13 +243,13 @@ export class CertificatesService {
       include: {
         company: true,
         course: true,
-        responsibleConsultant: true,
         consultants: { include: { consultant: true } },
         participants: {
           include: {
             participant: true,
             assessment: {
               include: {
+                consultant: true,
                 items: {
                   include: {
                     infractionNote: {
@@ -273,7 +280,19 @@ export class CertificatesService {
   private async generateOneAssessmentReport(trainingParticipant: any, session: any) {
     const assessment = trainingParticipant.assessment;
     const participant = trainingParticipant.participant;
-    const consultant = session.responsibleConsultant;
+
+    // Quem assina é quem avaliou, nunca o responsável do treinamento. Consultor
+    // excluído deixa a avaliação sem avaliador: o relatório sai só com cidade e
+    // data. Só estes campos vão ao template (sem e-mail, telefone ou path).
+    const evaluator = assessment.consultant;
+    const consultant = evaluator
+      ? {
+          name: evaluator.name,
+          credentialDetran: evaluator.credentialDetran,
+          regMte: evaluator.regMte,
+          signatureUrl: await this.resolveConsultantSignatureUrl(evaluator),
+        }
+      : null;
 
     // Busca os tópicos do curso (mesmo os não avaliados nesta sessão, que contam 100%) —
     // necessário para o bloco "Resultado da Avaliação" (mostra todos os tópicos do curso) e
@@ -312,9 +331,8 @@ export class CertificatesService {
       resultLabel,
       resultBadgeClass,
       conclusionParagraphs,
-      consultantName: consultant?.name ?? '',
       consultantCity: session.city,
-      credentialDetran: consultant?.credentialDetran ?? null,
+      consultant,
     });
 
     const fileName = `${session.id}/${trainingParticipant.participantId}-relatorio-${Date.now()}.pdf`;

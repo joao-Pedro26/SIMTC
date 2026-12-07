@@ -342,6 +342,113 @@ describe('CertificatesService', () => {
     });
   });
 
+  describe('relatório: consultor que avaliou', () => {
+    const evaluator = {
+      id: 'cons2',
+      name: 'Avaliador',
+      signatureUrl: CONSULTANT_SIGNATURE_PATH,
+      credentialDetran: '123',
+      regMte: 'MTE 456',
+      email: 'a@x.com',
+      phone: '11999999999',
+    };
+
+    function setup(consultant: Record<string, unknown> | null) {
+      mockPrisma.trainingParticipant.findUniqueOrThrow.mockResolvedValue(
+        buildTrainingParticipant({ assessment: { id: 'a1', reportPdfUrl: null, items: [], consultant } }),
+      );
+      mockPrisma.trainingSession.findUniqueOrThrow.mockResolvedValue({
+        ...buildSession('consultants/responsavel/1.png'),
+        courseId: 'course1',
+        city: 'Campinas',
+        state: 'SP',
+      });
+      mockPrisma.assessmentCategory.findMany.mockResolvedValue([]);
+      mockPrisma.reportConclusionText.findFirst.mockResolvedValue({ text: 'x' });
+      mockPdfGenerator.renderAssessmentReport.mockResolvedValue(Buffer.from('pdf'));
+    }
+
+    const rendered = () => mockPdfGenerator.renderAssessmentReport.mock.calls[0][0];
+
+    it('usa o avaliador, e não o responsável do treinamento', async () => {
+      setup(evaluator);
+      await service.generateReportForParticipant('tp1');
+      expect(rendered().consultant).toEqual({
+        name: 'Avaliador',
+        credentialDetran: '123',
+        regMte: 'MTE 456',
+        signatureUrl: `https://signed/${CONSULTANT_SIGNATURE_PATH}`,
+      });
+      expect(mockStorage.getSignedUrl).toHaveBeenCalledWith('signatures', CONSULTANT_SIGNATURE_PATH, 300);
+      const include = mockPrisma.trainingParticipant.findUniqueOrThrow.mock.calls[0][0].include;
+      expect(include.assessment.include.consultant).toBe(true);
+    });
+
+    it('assinatura gravada como URL completa também resolve', async () => {
+      setup({ ...evaluator, signatureUrl: `https://x/storage/v1/object/signatures/${CONSULTANT_SIGNATURE_PATH}` });
+      await service.generateReportForParticipant('tp1');
+      expect(rendered().consultant.signatureUrl).toBe(`https://signed/${CONSULTANT_SIGNATURE_PATH}`);
+    });
+
+    it('falha no storage: o PDF sai sem a imagem', async () => {
+      setup(evaluator);
+      mockStorage.getSignedUrl.mockRejectedValue(new Error('storage offline'));
+      await service.generateReportForParticipant('tp1');
+      expect(rendered().consultant.signatureUrl).toBeNull();
+    });
+
+    it('avaliador excluído: consultant null, sem cair no responsável', async () => {
+      setup(null);
+      await service.generateReportForParticipant('tp1');
+      expect(rendered().consultant).toBeNull();
+      expect(mockStorage.getSignedUrl).not.toHaveBeenCalled();
+    });
+
+    it('geração da sessão inteira também carrega o avaliador', async () => {
+      mockPrisma.trainingSession.findUniqueOrThrow.mockResolvedValue({ ...buildSession(), participants: [] });
+      await service.generateAssessmentReports('s1');
+      const include = mockPrisma.trainingSession.findUniqueOrThrow.mock.calls[0][0].include;
+      expect(include.participants.include.assessment.include.consultant).toBe(true);
+    });
+  });
+
+  describe('template assessment-report: assinatura', () => {
+    const tpl = Handlebars.compile(
+      fs.readFileSync(path.join(__dirname, '..', 'src', 'certificates', 'templates', 'assessment-report.html'), 'utf-8'),
+    );
+    const render = (consultant: Record<string, unknown> | null) =>
+      tpl({ consultantCity: 'Campinas', signatureDate: '5 de dezembro de 2026', consultant });
+    // O CSS do template também cita as classes: as buscas são pela marcação.
+    const full = { name: 'Ana', credentialDetran: '123', regMte: 'MTE 456', signatureUrl: 'https://signed/a.png' };
+
+    it('mostra imagem, linha, nome, credencial e registro', () => {
+      const html = render(full);
+      expect(html).toContain('<img class="signer-img" src="https://signed/a.png"');
+      expect(html).toContain('<div class="signer-line"></div>');
+      expect(html).toContain('Ana');
+      expect(html).toContain('Credencial Detran-SP 123');
+      expect(html).toContain('MTE 456');
+    });
+
+    it('sem assinatura, credencial e registro: só a linha e o nome', () => {
+      const html = render({ name: 'Ana', credentialDetran: null, regMte: null, signatureUrl: null });
+      expect(html).not.toContain('<img class="signer-img"');
+      expect(html).toContain('<div class="signer-line"></div>');
+      expect(html).not.toContain('Credencial Detran-SP');
+    });
+
+    it('sem consultor: só cidade e data', () => {
+      const html = render(null);
+      expect(html).toContain('Campinas, 5 de dezembro de 2026');
+      expect(html).not.toContain('<div class="signer">');
+      expect(html).not.toContain('<div class="signer-line">');
+    });
+
+    it('escapa o nome', () => {
+      expect(render({ ...full, name: 'A <b>&' })).toContain('A &lt;b&gt;&amp;');
+    });
+  });
+
   describe('download individual', () => {
     const admin = { sub: 'u1', role: 'ADMIN' } as any;
     const participant = { name: 'João da Silva' };
