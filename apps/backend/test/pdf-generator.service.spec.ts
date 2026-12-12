@@ -126,6 +126,48 @@ describe('PdfGeneratorService', () => {
     expect(footerTemplate).not.toContain('<b>');
   });
 
+  it('renderiza a lista de presença em A4 retrato, com "Página X de Y" no rodapé nativo', async () => {
+    const page = makePage();
+    mockLaunch.mockResolvedValue(makeBrowser(() => page));
+
+    const buffer = await service.renderAttendanceList({
+      companyName: 'CMPC',
+      courseName: 'Direção Defensiva',
+      date: '02/12/2026',
+      location: 'Guaíba/RS',
+      theoryHours: '8 horas',
+      instructorName: 'Carlos',
+      items: [],
+      rows: [{ number: 1, name: 'Ana', signatureUrl: null }],
+    });
+
+    expect(Buffer.isBuffer(buffer)).toBe(true);
+    const options = page.pdf.mock.calls[0][0];
+    expect(options.format).toBe('A4');
+    expect(options.landscape).toBe(false);
+    expect(options.displayHeaderFooter).toBe(true);
+    expect(options.footerTemplate).toContain('class="pageNumber"');
+    expect(options.footerTemplate).toContain('class="totalPages"');
+  });
+
+  it('certificado e lista de presença compartilham o mesmo Chromium', async () => {
+    mockLaunch.mockResolvedValue(makeBrowser());
+
+    await service.renderCertificate({});
+    await service.renderAttendanceList({
+      companyName: 'CMPC',
+      courseName: 'Curso',
+      date: '02/12/2026',
+      location: 'Guaíba/RS',
+      theoryHours: '8 horas',
+      instructorName: null,
+      items: [],
+      rows: [],
+    });
+
+    expect(mockLaunch).toHaveBeenCalledTimes(1);
+  });
+
   it('fecha a página mesmo quando a geração do PDF falha, e segue usando o mesmo navegador', async () => {
     const failing = makePage({ pdf: jest.fn().mockRejectedValue(new Error('pdf quebrou')) });
     const pages = [failing];

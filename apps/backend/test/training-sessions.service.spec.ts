@@ -264,7 +264,11 @@ describe('TrainingSessionsService: ciclo de vida (Fase 8D-1)', () => {
 });
 
 describe('TrainingSessionsService.deleteSession — assinatura do participante', () => {
-  function build(linkedAfterDelete: { participantId: string }[], orphans: { id: string; signaturePath: string | null }[]) {
+  function build(
+    linkedAfterDelete: { participantId: string }[],
+    orphans: { id: string; signaturePath: string | null }[],
+    attendanceListUrl: string | null = null,
+  ) {
     const tx = {
       certificate: { deleteMany: jest.fn() },
       trainingParticipant: {
@@ -280,7 +284,7 @@ describe('TrainingSessionsService.deleteSession — assinatura do participante',
       },
     };
     const prisma = {
-      trainingSession: { findUnique: jest.fn().mockResolvedValue({ id: 's1', consultants: [] }) },
+      trainingSession: { findUnique: jest.fn().mockResolvedValue({ id: 's1', consultants: [], attendanceListUrl }) },
       trainingParticipant: {
         findMany: jest.fn().mockResolvedValue([
           { id: 'tp-1', participantId: 'p1', assessment: null, certificate: null },
@@ -320,6 +324,29 @@ describe('TrainingSessionsService.deleteSession — assinatura do participante',
     expect(tx.participant.findMany).not.toHaveBeenCalled();
     expect(tx.participant.deleteMany).not.toHaveBeenCalled();
     expect(storage.delete).not.toHaveBeenCalledWith('signatures', expect.anything());
+  });
+
+  it('deleteSession apaga a lista de presenca do bucket reports, depois do commit', async () => {
+    const { service, prisma, storage } = build(
+      [{ participantId: 'p1' }],
+      [],
+      'https://x/storage/v1/object/public/reports/s1/lista-presenca-1.pdf',
+    );
+
+    await service.deleteSession('s1');
+
+    expect(storage.delete).toHaveBeenCalledWith('reports', 's1/lista-presenca-1.pdf');
+    expect(storage.delete.mock.invocationCallOrder[0]).toBeGreaterThan(
+      prisma.$transaction.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('deleteSession sem lista de presenca nao apaga nada do bucket reports', async () => {
+    const { service, storage } = build([{ participantId: 'p1' }], []);
+
+    await service.deleteSession('s1');
+
+    expect(storage.delete).not.toHaveBeenCalledWith('reports', expect.anything());
   });
 });
 

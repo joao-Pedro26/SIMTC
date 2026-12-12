@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<style>
+  /* Margem de baixo maior: o rodapé "Página X de Y" é nativo do Chromium. */
+  @page { size: A4 portrait; margin: 14mm 14mm 20mm 14mm; }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10.5pt;
+    color: #111;
+  }
+
+  .header { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+  .header img { height: 46px; width: auto; }
+  h1 { font-size: 18pt; margin: 0; }
+
+  .info { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+  .info td { padding: 3px 0; vertical-align: top; }
+  .info .label { width: 38mm; font-weight: bold; }
+
+  .content { margin: 6px 0 12px 0; }
+  .content h2 { font-size: 11pt; margin: 0 0 4px 0; }
+  .content ul { margin: 0; padding-left: 18px; columns: 2; column-gap: 24px; }
+  .content li { break-inside: avoid; margin-bottom: 2px; }
+
+  table.list { width: 100%; border-collapse: collapse; }
+  table.list thead { display: table-header-group; }
+  table.list th {
+    background: #eae8e8;
+    border: 1px solid #555;
+    padding: 6px;
+    text-align: left;
+    font-size: 10pt;
+  }
+  table.list tr { break-inside: avoid; }
+  table.list td { border: 1px solid #555; padding: 0 6px; height: 1.4cm; vertical-align: middle; }
+  table.list .num { width: 12mm; text-align: center; }
+  table.list .sign { width: 70mm; text-align: center; }
+  table.list .sign img { max-height: 1.2cm; max-width: 100%; object-fit: contain; }
+</style>
+</head>
+<body>
+  <div class="header">
+    {{#if simLogoDataUrl}}<img src="{{simLogoDataUrl}}" alt="">{{/if}}
+    <h1>Lista de Presença</h1>
+  </div>
+
+  <table class="info">
+    <tr><td class="label">Empresa</td><td>{{companyName}}</td></tr>
+    <tr><td class="label">Curso</td><td>{{courseName}}</td></tr>
+    <tr><td class="label">Data</td><td>{{date}}</td></tr>
+    <tr><td class="label">Local</td><td>{{location}}</td></tr>
+    <tr><td class="label">Carga horária teórica</td><td>{{theoryHours}}</td></tr>
+    {{#if instructorName}}<tr><td class="label">Instrutor</td><td>{{instructorName}}</td></tr>{{/if}}
+  </table>
+
+  {{#if items.length}}
+  <div class="content">
+    <h2>Conteúdo abordado</h2>
+    <ul>
+      {{#each items}}<li>{{this}}</li>{{/each}}
+    </ul>
+  </div>
+  {{/if}}
+
+  <table class="list">
+    <thead>
+      <tr><th class="num">Nº</th><th>Nome</th><th class="sign">Assinatura</th></tr>
+    </thead>
+    <tbody>
+      {{#each rows}}
+      <tr>
+        <td class="num">{{number}}</td>
+        <td>{{name}}</td>
+        <td class="sign">{{#if signatureUrl}}<img src="{{signatureUrl}}" alt="">{{/if}}</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+</body>
+</html>

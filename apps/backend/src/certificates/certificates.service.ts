@@ -4,7 +4,7 @@ import { PdfGeneratorService } from './pdf-generator.service';
 import { documentFileName, sanitizeName } from './document-names.util';
 import { StorageService } from '../storage/storage.service';
 import { EmailService } from '../email/email.service';
-import { SIGNATURE_BUCKET } from '../participants/signature.constants';
+import { participantSignatureUrl } from './signature-urls.util';
 import { withPublicParticipant } from '../participants/participant-view.util';
 import { findCourseCategories } from '../assessment-categories/course-categories.util';
 import {
@@ -142,16 +142,10 @@ export class CertificatesService {
     const consultant = session.responsibleConsultant;
     const signatureUrl = await this.resolveConsultantSignatureUrl(consultant);
 
-    // Assinatura do participante: mesmo padrão (bucket privado, signed URL de 300s).
-    // Sem signaturePath não chama o storage; falha na signed URL segue sem assinatura.
+    // Assinatura do participante (bucket privado, signed URL de 300s).
     // O signaturePath não vai ao template — só a signed URL resolvida.
     const { signaturePath, ...participantData } = trainingParticipant.participant;
-    let participantSignatureUrl: string | null = null;
-    if (signaturePath) {
-      participantSignatureUrl = await this.storage
-        .getSignedUrl(SIGNATURE_BUCKET, signaturePath, 300)
-        .catch(() => null);
-    }
+    const participantSigUrl = await participantSignatureUrl(this.storage, signaturePath);
 
     // Garante que contentItems é um array (campo Json? pode vir como null)
     const contentItems = Array.isArray(session.course.contentItems)
@@ -162,7 +156,7 @@ export class CertificatesService {
       participant: {
         ...participantData,
         cpf: this.formatCpf(participantData.cpf),
-        signatureUrl: participantSignatureUrl,
+        signatureUrl: participantSigUrl,
       },
       session: { ...session, date: sessionDate },
       company: session.company,

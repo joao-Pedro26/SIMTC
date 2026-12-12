@@ -308,7 +308,7 @@ export class TrainingSessionsService {
   * `deleteOrphanedParticipants` em `participant-cleanup.util.ts`.
   */
  async deleteSession(id: string) {
-  await this.loadTrainingSession(id);
+  const session = await this.loadTrainingSession(id);
 
   const participants = await this.prisma.trainingParticipant.findMany({
     where: { trainingSessionId: id },
@@ -347,6 +347,10 @@ export class TrainingSessionsService {
     .filter((url): url is string => !!url)
     .map((url) => url.split('/reports/')[1])
     .filter((path): path is string => !!path);
+
+  // A lista de presença também mora no bucket `reports`.
+  const attendanceListPath = session.attendanceListUrl?.split('/reports/')[1];
+  if (attendanceListPath) reportPaths.push(attendanceListPath);
 
   const certificatePaths = participants
     .map((p) => p.certificate?.pdfUrl)

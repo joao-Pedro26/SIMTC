@@ -9,6 +9,8 @@ import { EmailModule } from '../email/email.module';
   imports: [StorageModule, EmailModule],
   controllers: [CertificatesController],
   providers: [CertificatesService, PdfGeneratorService],
-  exports: [CertificatesService],
+  // PdfGeneratorService é exportado (e nunca redeclarado em outro módulo): uma
+  // instância só significa um Chromium e um limitador para o processo todo.
+  exports: [CertificatesService, PdfGeneratorService],
 })
 export class CertificatesModule {}

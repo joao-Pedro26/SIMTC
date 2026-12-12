@@ -96,6 +96,27 @@ function reportFooterTemplate(footerMonth: unknown): string {
   );
 }
 
+/** Dados da lista de presença; o service que chama já entrega nome, ordem e assinatura resolvidos. */
+export interface AttendanceListData {
+  companyName: string;
+  courseName: string;
+  /** 'dd/mm/aaaa' */
+  date: string;
+  /** 'Cidade/UF' */
+  location: string;
+  /** '8 horas' / '1,5 horas' */
+  theoryHours: string;
+  /** Responsável do treinamento; null se removido. */
+  instructorName: string | null;
+  items: string[];
+  rows: Array<{ number: number; name: string; signatureUrl: string | null }>;
+}
+
+/** Rodapé da lista de presença. O template do rodapé não herda o CSS da página: estilo inline. */
+const ATTENDANCE_LIST_FOOTER_TEMPLATE =
+  '<div style="width:100%;text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:9pt;color:#111;">' +
+  'Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>';
+
 @Injectable()
 export class PdfGeneratorService implements OnModuleDestroy {
   // Um único Chromium para o processo inteiro. Abrir o navegador é a parte
@@ -111,6 +132,7 @@ export class PdfGeneratorService implements OnModuleDestroy {
   private simLogoIconDataUrl: string | null = null;
   private certificateTemplate: HandlebarsTemplateDelegate | null = null;
   private assessmentReportTemplate: HandlebarsTemplateDelegate | null = null;
+  private attendanceListTemplate: HandlebarsTemplateDelegate | null = null;
 
   // Sem esse limite, um "gerar todos" ou um job em lote (que também chama
   // renderCertificate/renderAssessmentReport sob demanda) abriria dezenas de
@@ -165,6 +187,31 @@ export class PdfGeneratorService implements OnModuleDestroy {
       displayHeaderFooter: true,
       headerTemplate: reportHeaderTemplate(logoDataUrl),
       footerTemplate: reportFooterTemplate(data.footerMonth),
+    });
+  }
+
+  async renderAttendanceList(data: AttendanceListData): Promise<Buffer> {
+    return this.limiter(() => this.renderAttendanceListInternal(data));
+  }
+
+  private async renderAttendanceListInternal(data: AttendanceListData): Promise<Buffer> {
+    if (!this.attendanceListTemplate) {
+      this.attendanceListTemplate = this.compileTemplate('attendance-list.html');
+    }
+
+    const html = this.attendanceListTemplate({
+      ...data,
+      simLogoDataUrl: this.getAssetDataUrl('simLogoDataUrl', 'sim-logo.png'),
+    });
+
+    return this.renderPdf(html, {
+      format: 'A4',
+      landscape: false,
+      printBackground: true,
+      // "Página X de Y" nativo do Chromium, na margem de baixo de todas as folhas.
+      displayHeaderFooter: true,
+      headerTemplate: '<span></span>',
+      footerTemplate: ATTENDANCE_LIST_FOOTER_TEMPLATE,
     });
   }
 

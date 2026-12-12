@@ -1,4 +1,10 @@
-import { sanitizeName, documentFileName, uniqueBaseName, zipFileName } from 'src/certificates/document-names.util';
+import {
+  sanitizeName,
+  documentFileName,
+  uniqueBaseName,
+  zipFileName,
+  attendanceListFileName,
+} from 'src/certificates/document-names.util';
 
 describe('nomes dos documentos baixados', () => {
   it('remove acentos e símbolos e troca espaços por _', () => {
@@ -28,5 +34,18 @@ describe('nomes dos documentos baixados', () => {
   it('sem data, o ZIP leva só a empresa, sem caracteres inválidos', () => {
     expect(zipFileName(null, 'CMPC')).toBe('CMPC.zip');
     expect(zipFileName(null, 'Transportes São José S/A')).toBe('Transportes_Sao_Jose_SA.zip');
+  });
+
+  it('nomeia a lista de presença com a data (UTC) e a empresa', () => {
+    expect(attendanceListFileName(new Date('2026-12-02T00:00:00Z'), 'CMPC')).toBe(
+      '2026-12-02-CMPC-lista-presenca.pdf',
+    );
+  });
+
+  it('sem data a lista leva só a empresa; sem empresa legível, "treinamento"', () => {
+    expect(attendanceListFileName(null, 'Transportes São José S/A')).toBe(
+      'Transportes_Sao_Jose_SA-lista-presenca.pdf',
+    );
+    expect(attendanceListFileName(null, '***')).toBe('treinamento-lista-presenca.pdf');
   });
 });

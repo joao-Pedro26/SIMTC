@@ -29,6 +29,14 @@ export function uniqueBaseName(personName: string, id: string, used: Set<string>
   return baseName;
 }
 
+/** `AAAA-MM-DD-Empresa-lista-presenca.pdf` (sem data, só a empresa). Data de calendário, em UTC. */
+export function attendanceListFileName(date: Date | null, companyName: string): string {
+  const company = sanitizeName(companyName, 'treinamento');
+  return date
+    ? `${date.toISOString().slice(0, 10)}-${company}-lista-presenca.pdf`
+    : `${company}-lista-presenca.pdf`;
+}
+
 /** `AAAA-MM-DD-Empresa.zip`. A data do treinamento é de calendário, gravada em UTC. */
 export function zipFileName(date: Date | null, companyName: string): string {
   const company = sanitizeName(companyName, 'documentos');

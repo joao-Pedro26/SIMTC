@@ -183,6 +183,9 @@ model TrainingSession {
   qrCodeToken             String         @unique @default(cuid())
   createdAt               DateTime       @default(now())
   updatedAt               DateTime       @updatedAt
+  // PDF da lista de presença no bucket `reports` (uma por treinamento; gerar de novo substitui)
+  attendanceListUrl         String?
+  attendanceListGeneratedAt DateTime?
 
   company               Company               @relation(fields: [companyId], references: [id])
   course                Course                @relation(fields: [courseId], references: [id])
