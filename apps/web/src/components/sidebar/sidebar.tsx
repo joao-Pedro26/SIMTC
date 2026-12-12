@@ -12,6 +12,7 @@ import {
   KanbanSquare,
   CalendarCheck,
   BarChart3,
+  UserSearch,
   UserRound,
   LogOut,
   type LucideIcon,
@@ -84,7 +85,8 @@ const navSections: NavSection[] = [
   {
     label: 'Análise',
     items: [
-      { name: 'Relatórios', href: '/reports', icon: BarChart3, roles: ['ADMIN'] },
+      { name: 'Relatórios',       href: '/reports',              icon: BarChart3,  roles: ['ADMIN'] },
+      { name: 'Buscar Treinando', href: '/reports/participants', icon: UserSearch, roles: ['ADMIN'] },
     ],
   },
   {
@@ -103,8 +105,22 @@ const navSections: NavSection[] = [
 
 // ─── Sub-componente de link ───────────────────────────────────
 
+function matchesPath(href: string, pathname: string): boolean {
+  return pathname === href || pathname.startsWith(href + '/')
+}
+
+// O item ativo é o de href mais longo que casa com o caminho: em
+// /reports/participants só "Buscar Treinando" fica ativo, não "Relatórios".
+const allHrefs = [topItem, ...navSections.flatMap((s) => s.items)].map((i) => i.href)
+
+function getActiveHref(pathname: string): string | undefined {
+  return allHrefs
+    .filter((href) => matchesPath(href, pathname))
+    .sort((a, b) => b.length - a.length)[0]
+}
+
 function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
-  const isActive = pathname === item.href || pathname.startsWith(item.href + '/')
+  const isActive = item.href === getActiveHref(pathname)
   const Icon = item.icon
 
   return (
