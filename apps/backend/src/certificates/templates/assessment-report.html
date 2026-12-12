@@ -212,7 +212,9 @@
     /* Cidade/data e assinatura nunca se separam entre duas folhas. */
     break-inside: avoid;
   }
-  .signer { display: inline-block; width: 220pt; text-align: center; }
+  /* margin-top: respiro entre "cidade, data" e a assinatura. Nome e credenciais
+     menores que o texto da carta. */
+  .signer { display: inline-block; width: 220pt; margin-top: 20pt; text-align: center; font-size: 9pt; line-height: 12pt; }
   .signer-img { display: block; height: 60pt; max-width: 100%; margin: 0 auto 2pt; object-fit: contain; }
   /* Sem imagem, a linha guarda o mesmo espaço para assinar à mão. */
   .signer-line { border-top: 0.5pt solid #000; margin-top: 62pt; }
