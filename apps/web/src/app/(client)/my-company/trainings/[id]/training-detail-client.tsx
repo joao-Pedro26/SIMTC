@@ -10,6 +10,7 @@ import { clientApi } from '@/lib/client-api'
 import { formatCpf } from '@/lib/utils'
 import { useBulkSelection } from '@/lib/use-bulk-selection'
 import { BulkJobProgressModal } from '@/components/ui/bulk-job-modal/bulk-job-progress-modal'
+import { downloadAttendanceList, ATTENDANCE_LIST_LABEL } from '@/features/reports/attendance-list'
 import styles from './training-detail.module.css'
 import type { ParticipantStatus, SessionParticipant, AssessmentReportRow, CertificateRow, SessionDetail } from './types'
 
@@ -20,6 +21,8 @@ interface Props {
 }
 
 type Tab = 'participants' | 'documents'
+
+const ATTENDANCE_DOWNLOAD_ID = 'attendance-list'
 
 const tabs: { id: Tab; label: string }[] = [
   { id: 'participants', label: 'Participantes' },
@@ -138,6 +141,19 @@ export function TrainingDetailClient({ session, reportRows, certRows }: Props) {
     }
   }
 
+  async function handleDownloadAttendanceList() {
+    setDownloadingId(ATTENDANCE_DOWNLOAD_ID)
+    setError(null)
+    try {
+      await downloadAttendanceList(session.id)
+      showToast('Download iniciado.')
+    } catch (err: any) {
+      setError(err.message ?? 'Erro ao gerar link de download')
+    } finally {
+      setDownloadingId(null)
+    }
+  }
+
   return (
     <div className={styles.page}>
       {toast && <div className={styles.toast}>{toast}</div>}
@@ -152,6 +168,17 @@ export function TrainingDetailClient({ session, reportRows, certRows }: Props) {
             {session.date ? ` · ${formatDate(session.date)}` : ''}
           </span>
         </div>
+        {session.attendanceListUrl && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleDownloadAttendanceList}
+            disabled={downloadingId === ATTENDANCE_DOWNLOAD_ID}
+          >
+            <Download size={14} />
+            {downloadingId === ATTENDANCE_DOWNLOAD_ID ? 'Aguarde…' : ATTENDANCE_LIST_LABEL}
+          </Button>
+        )}
       </div>
 
       <div className={styles.tabList} role="tablist">

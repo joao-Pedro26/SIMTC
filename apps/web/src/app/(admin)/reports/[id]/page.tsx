@@ -2,9 +2,17 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { ChevronLeft, Loader2 } from 'lucide-react'
+import { ChevronLeft, Loader2, FileText } from 'lucide-react'
 import { clientApi } from '@/lib/client-api'
+import { formatCpf } from '@/lib/utils'
 import { PageTitle } from '@/components/header/page-title'
+import { Button } from '@/components/ui/button/button'
+import { AttendanceListModal } from '@/features/reports/attendance-list-modal'
+import {
+  ATTENDANCE_LIST_LABEL,
+  downloadAttendanceList,
+  formatGeneratedAt,
+} from '@/features/reports/attendance-list'
 import { TrainingSessionStatusBadge } from '@/features/training-sessions/training-session-status-badge'
 import { getApprovalLabel } from '@simtc/shared-types'
 import type { TrainingStatus } from '@/features/training-sessions/types'
@@ -25,7 +33,7 @@ interface SessionParticipant {
   id: string
   participationType: 'SOMENTE_TEORICA' | 'TEORICA_E_PRATICA'
   status: 'PENDENTE' | 'EM_AVALIACAO' | 'APROVADO' | 'NAO_RECOMENDADO'
-  participant: { id: string; name: string; cpf: string }
+  participant: { id: string; name: string; cpf: string; hasSignature: boolean }
   assessment?: Assessment | null
   certificate?: Certificate | null
 }
@@ -33,13 +41,15 @@ interface SessionParticipant {
 interface SessionDetail {
   id: string
   company: { id: string; name: string }
-  course: { id: string; name: string }
+  course: { id: string; name: string; contentItems?: unknown }
   responsibleConsultant: { id: string; name: string } | null
   city: string
   state: string
   date?: string | null
   status: TrainingStatus
   participants: SessionParticipant[]
+  attendanceListUrl?: string | null
+  attendanceListGeneratedAt?: string | null
 }
 
 // ─── Helpers ──────────────────────────────────────────────────
@@ -88,6 +98,8 @@ export default function ReportDetailPage({ params }: { params: { id: string } })
   const [session, setSession] = useState<SessionDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [attendanceOpen, setAttendanceOpen] = useState(false)
+  const [attendanceError, setAttendanceError] = useState('')
 
   useEffect(() => {
     clientApi.get<SessionDetail>(`/reports/training-sessions/${id}`)
@@ -95,6 +107,28 @@ export default function ReportDetailPage({ params }: { params: { id: string } })
       .catch((e) => setError(e instanceof Error ? e.message : 'Erro ao carregar relatório'))
       .finally(() => setLoading(false))
   }, [id])
+
+  async function handleDownloadAttendance() {
+    setAttendanceError('')
+    try {
+      await downloadAttendanceList(id)
+    } catch (e) {
+      setAttendanceError(e instanceof Error ? e.message : 'Erro ao baixar a lista de presença')
+    }
+  }
+
+  // Depois de gerar: recarrega a sessão (traz a data da geração), fecha o modal
+  // e baixa. "Baixar" continua na página para baixar de novo.
+  async function handleGenerated() {
+    setAttendanceOpen(false)
+    try {
+      setSession(await clientApi.get<SessionDetail>(`/reports/training-sessions/${id}`))
+    } catch (e) {
+      setAttendanceError(e instanceof Error ? e.message : 'Erro ao recarregar o relatório')
+      return
+    }
+    await handleDownloadAttendance()
+  }
 
   if (loading) {
     return (
@@ -116,7 +150,13 @@ export default function ReportDetailPage({ params }: { params: { id: string } })
     )
   }
 
-  const title = `${session.company.name} — ${session.course.name}`
+  const attendanceDisabledReason = !session.date
+    ? 'Cadastre a data do treinamento'
+    : session.status === 'CANCELADO'
+      ? 'Treinamento cancelado'
+      : session.participants.length === 0
+        ? 'Nenhum participante inscrito'
+        : ''
 
   return (
     <div className={styles.page}>
@@ -155,6 +195,30 @@ export default function ReportDetailPage({ params }: { params: { id: string } })
         </div>
       </div>
 
+      {/* Lista de presença */}
+      <div className={styles.attendanceBar}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => setAttendanceOpen(true)}
+          disabled={attendanceDisabledReason !== ''}
+          title={attendanceDisabledReason || undefined}
+        >
+          <FileText size={14} />
+          Gerar {ATTENDANCE_LIST_LABEL.toLowerCase()}
+        </Button>
+        {attendanceDisabledReason && <span className={styles.attendanceHint}>{attendanceDisabledReason}</span>}
+        {session.attendanceListUrl && session.attendanceListGeneratedAt && (
+          <span className={styles.attendanceInfo}>
+            {ATTENDANCE_LIST_LABEL} gerada em {formatGeneratedAt(session.attendanceListGeneratedAt)} ·{' '}
+            <button type="button" className={styles.attendanceLink} onClick={handleDownloadAttendance}>
+              Baixar
+            </button>
+          </span>
+        )}
+        {attendanceError && <span className={styles.attendanceError} role="alert">{attendanceError}</span>}
+      </div>
+
       {/* Tabela de participantes */}
       <div className={styles.tablePanel}>
         {session.participants.length === 0 ? (
@@ -178,7 +242,7 @@ export default function ReportDetailPage({ params }: { params: { id: string } })
                   return (
                     <tr key={tp.id} className={styles.row}>
                       <td className={styles.td}>{tp.participant.name}</td>
-                      <td className={styles.td}>{tp.participant.cpf}</td>
+                      <td className={styles.td}>{formatCpf(tp.participant.cpf)}</td>
                       <td className={`${styles.td} ${styles.center}`}>
                         {tp.participationType === 'SOMENTE_TEORICA' ? 'Teoria' : 'Teoria + Prática'}
                       </td>
@@ -199,6 +263,20 @@ export default function ReportDetailPage({ params }: { params: { id: string } })
           </div>
         )}
       </div>
+
+      {attendanceOpen && (
+        <AttendanceListModal
+          session={{
+            id: session.id,
+            date: session.date ?? null,
+            course: session.course,
+            participants: session.participants,
+            attendanceListGeneratedAt: session.attendanceListGeneratedAt ?? null,
+          }}
+          onClose={() => setAttendanceOpen(false)}
+          onGenerated={handleGenerated}
+        />
+      )}
     </div>
   )
 }

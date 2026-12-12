@@ -137,3 +137,34 @@
 @media (max-width: 30rem) {
   .page { padding: 0 1rem 1rem; }
 }
+
+.attendanceBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+}
+
+.attendanceHint,
+.attendanceInfo {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.attendanceLink {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+  font-weight: 600;
+  color: #1d9aa4;
+  cursor: pointer;
+}
+
+.attendanceLink:hover { text-decoration: underline; }
+
+.attendanceError {
+  font-size: 0.8125rem;
+  color: var(--error, #e53e3e);
+}

@@ -51,5 +51,6 @@ export interface SessionDetail {
   state: string
   date: string | null
   course: { name: string }
+  attendanceListUrl?: string | null
   participants: SessionParticipant[]
 }
